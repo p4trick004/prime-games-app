@@ -1,16 +1,15 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink } from "react-router-dom";
 import type { MouseEvent, ReactNode } from "react";
 import { useAuth } from "../lib/auth";
 import { GamepadMark, Ic } from "./ui";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: "grid", end: true },
-  { to: "/profile", label: "Profile", icon: "user", end: false },
+  { to: "/settings", label: "Settings", icon: "settings", end: false },
 ] as const;
 
 export function Shell({ children }: { children: ReactNode }) {
   const { profile, signOut } = useAuth();
-  const navigate = useNavigate();
   const initials = (profile?.full_name ?? "PG").split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
   const premium = profile?.tier === "premium";
 
@@ -19,11 +18,6 @@ export function Shell({ children }: { children: ReactNode }) {
   function leavePortal(e: MouseEvent<HTMLAnchorElement>) {
     e.preventDefault();
     signOut().finally(() => window.location.assign("/"));
-  }
-
-  async function logout() {
-    await signOut();
-    navigate("/login", { replace: true });
   }
 
   return (
@@ -39,12 +33,10 @@ export function Shell({ children }: { children: ReactNode }) {
               <Ic name={n.icon} /> {n.label}
             </NavLink>
           ))}
+          <span className="side-spacer" />
           <a className="nav-item" href="/" onClick={leavePortal}>
             <Ic name="gamepad" /> Back to Site
           </a>
-          <button className="nav-item" type="button" onClick={() => void logout()}>
-            <Ic name="logout" /> Logout
-          </button>
         </nav>
         <div className="side-user">
           <span className="avatar">{initials}{premium ? <span className="p-dot">P</span> : null}</span>
@@ -76,9 +68,6 @@ export function Shell({ children }: { children: ReactNode }) {
         <a className="mnav-item" href="/" onClick={leavePortal}>
           <Ic name="gamepad" /> <span>Back to Site</span>
         </a>
-        <button className="mnav-item" type="button" onClick={() => void logout()}>
-          <Ic name="logout" /> <span>Logout</span>
-        </button>
       </nav>
     </div>
   );

@@ -8,6 +8,7 @@ import { fmtTZS } from "../lib/format";
 import { NIDA_ERROR, isValidNida, normalizeNida } from "../lib/nida";
 import { WHATSAPP_NUMBER } from "../config";
 import { Badge, Ic } from "../components/ui";
+import { PersonalInfoCard, NotificationsCard, SecurityCard, AppearanceCard, DangerZoneCard } from "../components/AccountPreferences";
 import { MyRecords } from "./MyRecords";
 
 const PREMIUM_BENEFITS = [
@@ -22,17 +23,12 @@ const PREMIUM_BENEFITS = [
 const DOC_TYPES = ["nida", "licence", "passport", "selfie", "proof_of_address", "other"] as const;
 const DOC_MIME = ["image/jpeg", "image/png", "application/pdf"];
 
-export function Profile() {
-  const { profile, session, signOut, updateProfile, refreshProfile, accessToken, requestPasswordReset } = useAuth();
+export function Settings() {
+  const { profile, session, signOut, refreshProfile, accessToken } = useAuth();
   const { customer, linkPending, refresh: refreshCustomer } = useCustomer();
   const navigate = useNavigate();
 
-  const [name, setName] = useState(profile?.full_name ?? "");
-  const [phone, setPhone] = useState(profile?.phone ?? "");
-  const [address, setAddress] = useState(profile?.address ?? "");
-  const [saved, setSaved] = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const [kycType, setKycType] = useState(profile?.kyc_id_type ?? "nida");
   const [kycNumber, setKycNumber] = useState("");
@@ -45,26 +41,6 @@ export function Profile() {
   const [linkPhone, setLinkPhone] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkMsg, setLinkMsg] = useState<string | null>(null);
-
-  const [secBusy, setSecBusy] = useState(false);
-  const [secMsg, setSecMsg] = useState<string | null>(null);
-
-  async function sendPasswordReset() {
-    const email = session?.user.email;
-    if (!email) return;
-    setSecBusy(true); setSecMsg(null);
-    const err = await requestPasswordReset(email);
-    setSecBusy(false);
-    setSecMsg(err ?? "Password reset link sent — check your inbox.");
-  }
-
-  async function save() {
-    setBusy(true); setSaved(false); setSaveErr(null);
-    const err = await updateProfile({ full_name: name.trim(), phone: phone.trim(), address: address.trim() });
-    setBusy(false);
-    if (err) setSaveErr(err);
-    else { setSaved(true); void refreshCustomer(); }
-  }
 
   // Masked-ID submission goes through the backend (kyc_submit), which stores
   // only the masked number and sets kyc_status=pending for admin review.
@@ -81,7 +57,7 @@ export function Profile() {
       setKycNumber("");
       await refreshProfile();
       const wa = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(
-        `Hello Prime Games! I'm ${name || profile?.full_name} — I've submitted my ${kycType.toUpperCase()} for KYC verification on my account.`,
+        `Hello Prime Games! I'm ${profile?.full_name ?? "a member"} — I've submitted my ${kycType.toUpperCase()} for KYC verification on my account.`,
       )}`;
       window.open(wa, "_blank", "noopener");
     } catch (e) {
@@ -155,7 +131,7 @@ export function Profile() {
     <>
       <div className="page-head">
         <div>
-          <h1>Profile {premium ? <Badge tone="gold">★ PREMIUM MEMBER</Badge> : <Badge tone="cyan">STANDARD</Badge>}</h1>
+          <h1>Settings {premium ? <Badge tone="gold">★ PREMIUM MEMBER</Badge> : <Badge tone="cyan">STANDARD</Badge>}</h1>
           <p>{session?.user.email}</p>
         </div>
         <button className="btn btn-ghost btn-sm" type="button" onClick={async () => { await signOut(); navigate("/login"); }}>
@@ -174,26 +150,11 @@ export function Profile() {
       ) : null}
 
       <div className="section-head" style={{ marginBottom: 14 }}>
-        <h2>Personal account</h2>
+        <h2>Membership &amp; identity</h2>
       </div>
 
       <div className="grid two">
         <div className="grid" style={{ gap: 16 }}>
-          <div className="card">
-            <h3>Personal information</h3>
-            <div style={{ marginTop: 14 }}>
-              <label className="field"><span>Full name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
-              <div className="field-row">
-                <label className="field"><span>Phone (WhatsApp)</span><input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" /></label>
-                <label className="field"><span>Email</span><input value={session?.user.email ?? ""} disabled /></label>
-              </div>
-              <label className="field"><span>Default delivery address</span><input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Zone + street / landmark" /></label>
-              {saveErr ? <p className="form-error" role="alert">{saveErr}</p> : null}
-              {saved ? <p style={{ color: "var(--green)", fontSize: ".85rem", margin: "0 0 10px" }}>✓ Saved.</p> : null}
-              <button className="btn btn-primary btn-sm" type="button" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save changes"}</button>
-            </div>
-          </div>
-
           <div className="card">
             <h3 style={{ display: "flex", gap: 10, alignItems: "center" }}>
               KYC verification{" "}
@@ -231,6 +192,7 @@ export function Profile() {
                     {kycBusy ? "Submitting…" : "Submit for verification"}
                   </button>
                 )}
+                {saveErr ? <p className="form-error" role="alert" style={{ marginTop: 10 }}>{saveErr}</p> : null}
                 <div style={{ marginTop: 14, borderTop: "1px solid var(--line)", paddingTop: 12 }}>
                   <div className="field-row">
                     <label className="field">
@@ -268,34 +230,6 @@ export function Profile() {
             )}
             {linkMsg ? <p style={{ color: linkMsg.startsWith("✓") ? "var(--green)" : "var(--gold)", fontSize: ".85rem", margin: "8px 0 0" }}>{linkMsg}</p> : null}
           </div>
-
-          <div className="card">
-            <h3>Notifications</h3>
-            <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 14 }}>
-              <label className="toggle">
-                <input
-                  type="checkbox"
-                  checked={profile?.sms_confirmations ?? false}
-                  onChange={(e) => void updateProfile({ sms_confirmations: e.target.checked })}
-                />
-                <span className="track" />
-              </label>
-              <span style={{ fontSize: ".9rem" }}>SMS / WhatsApp confirmations for booking updates</span>
-            </div>
-          </div>
-
-          <div className="card">
-            <h3>Password &amp; security</h3>
-            <p style={{ color: "var(--dim)", fontSize: ".88rem" }}>
-              Send yourself a secure link to change the password for {session?.user.email ?? "your account"}.
-            </p>
-            <button className="btn btn-ghost btn-sm" type="button" disabled={secBusy} onClick={() => void sendPasswordReset()}>
-              {secBusy ? "Sending…" : "Send password reset link"}
-            </button>
-            {secMsg ? (
-              <p style={{ color: /sent/i.test(secMsg) ? "var(--green)" : "var(--gold)", fontSize: ".85rem", margin: "10px 0 0" }}>{secMsg}</p>
-            ) : null}
-          </div>
         </div>
 
         <div className="grid" style={{ gap: 16 }}>
@@ -320,16 +254,23 @@ export function Profile() {
               Earn points on every completed rental{premium ? " — premium members earn faster" : " — upgrade to premium to earn faster"}.
             </p>
           </div>
+        </div>
+      </div>
 
-          <div className="card" style={{ borderColor: "rgba(240,86,74,.4)" }}>
-            <h3 style={{ color: "var(--red)" }}>Danger zone</h3>
-            <p style={{ color: "var(--dim)", fontSize: ".86rem" }}>
-              Want to delete your account and personal data? Message us and we'll handle it within 48 hours.
-            </p>
-            <a className="btn btn-ghost btn-sm" href={`https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent("Hello Prime Games! I'd like to request deletion of my account and personal data.")}`} target="_blank" rel="noopener">
-              Request account deletion
-            </a>
-          </div>
+      <div className="section-head" style={{ margin: "22px 0 14px" }}>
+        <h2>Account preferences</h2>
+      </div>
+
+      <div className="grid two">
+        <div className="grid" style={{ gap: 16 }}>
+          <PersonalInfoCard />
+          <NotificationsCard />
+          <SecurityCard />
+        </div>
+
+        <div className="grid" style={{ gap: 16 }}>
+          <AppearanceCard />
+          <DangerZoneCard />
         </div>
       </div>
 

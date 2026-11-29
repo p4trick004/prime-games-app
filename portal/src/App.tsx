@@ -7,8 +7,7 @@ import { Spinner } from "./components/ui";
 import { Login, Register } from "./pages/Auth";
 import { ResetPassword } from "./pages/ResetPassword";
 import { Dashboard } from "./pages/Dashboard";
-import { Browse } from "./pages/Browse";
-import { Profile } from "./pages/Profile";
+import { Settings } from "./pages/Settings";
 
 import { AdminAuthProvider, useAdminAuth } from "./lib/adminAuth";
 import { ToastProvider } from "./components/admin/AdminUi";
@@ -71,8 +70,9 @@ export default function App() {
             <Route path="/register" element={<GuestOnly><Register /></GuestOnly>} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/" element={<Protected><Dashboard /></Protected>} />
-            <Route path="/browse" element={<Protected><Browse /></Protected>} />
-            <Route path="/profile" element={<Protected><Profile /></Protected>} />
+            <Route path="/browse" element={<Protected><Navigate to="/" replace state={{ openBooking: true }} /></Protected>} />
+            <Route path="/profile" element={<Protected><Navigate to="/settings" replace /></Protected>} />
+            <Route path="/settings" element={<Protected><Settings /></Protected>} />
             <Route path="/admin/login" element={<AdminLogin />} />
             <Route path="/admin/*" element={<AdminArea />} />
             <Route path="*" element={<Navigate to="/" replace />} />

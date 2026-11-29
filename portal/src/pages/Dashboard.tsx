@@ -1,4 +1,5 @@
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { useCustomer } from "../lib/customer";
 import { useMyBookings, STATUS_LABEL } from "../lib/bookings";
@@ -9,6 +10,7 @@ import { fmtTZS, fmtDateShort, fmtTime } from "../lib/format";
 import { fmtStamp } from "../lib/adminLabels";
 import { WHATSAPP_NUMBER } from "../config";
 import { StatCard, Badge, Countdown, Spinner, Empty, Ic } from "../components/ui";
+import { BookingDialog } from "../components/BookingDialog";
 
 const BOOKING_TONE = {
   pending: "gold", confirmed: "cyan", delivered: "green", completed: "gray", cancelled: "red",
@@ -23,10 +25,25 @@ function pkgName(key: string | null | undefined): string {
 
 export function Dashboard() {
   const { profile } = useAuth();
-  const { customer, linkPending } = useCustomer();
+  const { customer, linkPending, refresh: refreshCustomer } = useCustomer();
   const { bookings, error: bookingsError, reload: reloadBookings } = useMyBookings();
   const { rentals, error: rentalsError, reload: reloadRentals } = useMyRentals();
   const { payments, outstanding, error: paymentsError, reload: reloadPayments } = useMyPayments();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [bookingOpen, setBookingOpen] = useState(() =>
+    Boolean((location.state as { openBooking?: boolean } | null)?.openBooking),
+  );
+
+  useEffect(() => {
+    if ((location.state as { openBooking?: boolean } | null)?.openBooking) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location, navigate]);
+
+  function afterBooked() {
+    void Promise.all([reloadBookings(), reloadRentals(), reloadPayments(), refreshCustomer()]);
+  }
 
   if (!bookings || !rentals || !payments) return <Spinner />;
 
@@ -73,7 +90,7 @@ export function Dashboard() {
           </h1>
           <p>Your current rentals, balance and next booking at a glance.</p>
         </div>
-        <Link to="/browse" className="btn btn-primary"><Ic name="plus" size={15} /> Rent Now</Link>
+        <button type="button" className="btn btn-primary" onClick={() => setBookingOpen(true)}><Ic name="plus" size={15} /> Rent Now</button>
       </div>
 
       {errors.length ? (
@@ -155,7 +172,7 @@ export function Dashboard() {
             <div className="card">
               <Empty title="No active rental right now">
                 <p style={{ margin: "0 0 14px" }}>When a console is out with you, its return details and balance appear here.</p>
-                <Link to="/browse" className="btn btn-primary btn-sm"><Ic name="plus" size={14} /> Rent Now</Link>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setBookingOpen(true)}><Ic name="plus" size={14} /> Rent Now</button>
               </Empty>
             </div>
           ) : (
@@ -231,7 +248,7 @@ export function Dashboard() {
           ) : (
             <Empty title="No upcoming bookings">
               <p style={{ margin: "0 0 12px" }}>Nothing scheduled yet.</p>
-              <Link to="/browse" className="btn btn-primary btn-sm">Book a console</Link>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setBookingOpen(true)}>Book a console</button>
             </Empty>
           )}
         </section>
@@ -279,10 +296,14 @@ export function Dashboard() {
           <p className="section-sub">Extensions, swaps or support — we reply within 30 minutes (8:00–22:00 EAT).</p>
           <div className="dash-actions">
             <a className="btn btn-gold btn-sm" href={`https://wa.me/${WHATSAPP_NUMBER}`} target="_blank" rel="noopener">WhatsApp us</a>
-            <Link to="/profile" className="btn btn-ghost btn-sm">My profile</Link>
+            <Link to="/settings" className="btn btn-ghost btn-sm">My settings</Link>
           </div>
         </section>
       </div>
+
+      {bookingOpen ? (
+        <BookingDialog onClose={() => setBookingOpen(false)} onBooked={afterBooked} />
+      ) : null}
     </>
   );
 }
