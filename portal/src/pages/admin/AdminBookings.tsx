@@ -334,7 +334,7 @@ export function AdminBookings() {
           <>
             <div className="table-wrap">
               <table className="data">
-                <thead><tr><th>Ref</th><th>Customer</th><th>Package</th><th>Unit</th><th>Window</th><th>Total</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead>
+                <thead><tr><th>Ref</th><th>Customer</th><th>Package</th><th>Unit</th><th>Timer</th><th>Window</th><th>Total</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead>
                 <tbody>
                   {rows.map((b) => (
                     <tr key={b.id}>
@@ -342,6 +342,15 @@ export function AdminBookings() {
                       <td><strong>{b.customer_name}</strong><div style={{ color: "var(--dim)", fontSize: ".78rem" }}>{ZONE_LABEL[b.zone_key] ?? b.zone_key}</div></td>
                       <td>{PACKAGE_LABEL[b.package_key] ?? titleCase(b.package_key)} · {b.days}d</td>
                       <td className="mono">{b.unit_code ?? "—"}</td>
+                      <td>
+                        {b.rental_status === "active" || b.rental_status === "overdue" ? (
+                          b.rental_expected_return_at ? <Timer to={new Date(b.rental_expected_return_at)} /> : <span className="hint">—</span>
+                        ) : b.rental_status === "scheduled" ? (
+                          <span className="hint">starts at handover</span>
+                        ) : (
+                          <span className="hint">—</span>
+                        )}
+                      </td>
                       <td className="mono">{fmtDay(b.start_date)}<div style={{ color: "var(--dim)", fontSize: ".78rem" }}>{fmtStamp(b.created_at)}</div></td>
                       <td className="mono">{fmtTZS(b.total)}</td>
                       <td><Badge tone={PAYMENT_STATUS_TONE[b.payment_status]}>{titleCase(b.payment_status)}</Badge></td>

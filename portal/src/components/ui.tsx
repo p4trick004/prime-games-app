@@ -106,7 +106,7 @@ export function Timer({ to }: { to: Date }) {
   let s = Math.floor(Math.abs(diff) / 1000);
   const days = Math.floor(s / 86400); s %= 86400;
   const hours = Math.floor(s / 3600); s %= 3600;
-  const mins = Math.floor(s / 60);
+  const mins = Math.floor(s / 60); s %= 60;
   const pad = (n: number) => String(n).padStart(2, "0");
   return (
     <span className="mono" role="timer" style={{ color: late ? "var(--red)" : "var(--cyan)", whiteSpace: "nowrap" }}>
