@@ -545,6 +545,14 @@ export function AdminInventory() {
     }
   }
 
+  const fleetRef = useRef<HTMLDivElement>(null);
+
+  function scrollFleet(dir: 1 | -1) {
+    const el = fleetRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * el.clientWidth, behavior: "smooth" });
+  }
+
   const s = stats.data;
 
   return (
@@ -581,8 +589,16 @@ export function AdminInventory() {
       ) : null}
 
       <div className="adm-section">
-        <h2>Fleet Status Grid</h2>
-        <span className="hint">{consoles.data?.length ?? 0} units tracked</span>
+        <div>
+          <h2>Fleet Status Grid</h2>
+          <span className="hint">{consoles.data?.length ?? 0} units tracked — scroll sideways to view other units</span>
+        </div>
+        {(consoles.data?.length ?? 0) > 1 ? (
+          <div className="fleet-nav">
+            <button className="btn btn-ghost btn-sm" type="button" aria-label="Previous console" onClick={() => scrollFleet(-1)}>‹</button>
+            <button className="btn btn-ghost btn-sm" type="button" aria-label="Next console" onClick={() => scrollFleet(1)}>›</button>
+          </div>
+        ) : null}
       </div>
 
       {consoles.loading ? <div className="spinner" /> : null}
@@ -591,7 +607,7 @@ export function AdminInventory() {
         <div className="empty"><strong>No consoles yet</strong>Add your first PS5 unit to start tracking the fleet.</div>
       ) : null}
 
-      <div className="fleet-grid">
+      <div className="fleet-grid" ref={fleetRef}>
         {(consoles.data ?? []).map((c) => (
           <div className={`fleet-card ${c.status}`} key={c.id}>
             <div className="fc-img"><img src={FLEET_IMG} alt="" loading="lazy" /></div>
