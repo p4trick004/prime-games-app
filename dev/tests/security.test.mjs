@@ -86,8 +86,8 @@ test("CORS: preflight follows the allowlist", async () => {
   assert.equal(bad.headers.get("access-control-allow-origin"), null);
 });
 
-const ADMIN_GET = ["admin_bookings", "admin_stats", "admin_customers", "admin_credit_events", "admin_links", "admin_rentals", "admin_consoles", "admin_maintenance", "admin_games", "admin_transactions", "admin_incidents", "admin_kyc", "admin_kyc_url"];
-const ADMIN_POST = ["admin_booking_update", "admin_customer_update", "admin_link_approve", "admin_link_reject", "admin_rental_handover", "admin_rental_return", "admin_rental_overdue", "admin_console_create", "admin_console_update", "admin_maintenance_create", "admin_maintenance_update", "admin_game_create", "admin_game_update", "admin_transaction_create", "admin_transaction_update", "admin_refund", "admin_incident_create", "admin_incident_update", "admin_kyc_verify"];
+const ADMIN_GET = ["admin_bookings", "admin_stats", "admin_customers", "admin_credit_events", "admin_links", "admin_rentals", "admin_consoles", "admin_console_location", "admin_console_detail", "admin_maintenance", "admin_games", "admin_transactions", "admin_incidents", "admin_kyc", "admin_kyc_url"];
+const ADMIN_POST = ["admin_booking_update", "admin_customer_update", "admin_link_approve", "admin_link_reject", "admin_rental_handover", "admin_rental_return", "admin_rental_overdue", "admin_console_create", "admin_console_update", "admin_console_retire", "admin_console_accessories_set", "admin_console_media_upload_url", "admin_console_media_register", "admin_console_media_remove", "admin_maintenance_create", "admin_maintenance_update", "admin_game_create", "admin_game_update", "admin_transaction_create", "admin_transaction_update", "admin_refund", "admin_incident_create", "admin_incident_update", "admin_kyc_verify"];
 const CUSTOMER_GET = ["my_bookings", "auth_me", "my_rentals", "my_payments"];
 const CUSTOMER_POST = ["register_customer", "link_guest", "kyc_submit", "kyc_upload_url", "kyc_register"];
 

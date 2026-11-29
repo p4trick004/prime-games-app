@@ -51,6 +51,7 @@ export async function handoverRental(supabase, input) {
     return rpcFailure(error, {
       booking_not_handoverable: 409,
       console_not_available: 409,
+      console_in_maintenance: 409,
       rental_already_exists: 409,
     });
   }

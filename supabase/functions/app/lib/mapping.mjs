@@ -51,10 +51,13 @@ export async function mapBookings(supabase, rows) {
   });
 }
 
-// consoles -> legacy ConsoleUnit (adds current_renter, rentals_count).
+// consoles -> legacy ConsoleUnit. Status is computed, not read from the row:
+// retired (explicit) > active rental > open repair ticket > available.
 export async function mapConsoles(supabase, rows) {
   if (rows.length === 0) return [];
-  const rentals = await fetchIn(supabase, "rentals", "console_id", rows.map((c) => c.id), "id,console_id,customer_id,status");
+  const ids = rows.map((c) => c.id);
+  const rentals = await fetchIn(supabase, "rentals", "console_id", ids, "id,console_id,customer_id,status");
+  const maintenance = await fetchIn(supabase, "maintenance", "console_id", ids, "id,console_id,status");
   const countByConsole = new Map();
   const activeCustomerByConsole = new Map();
   for (const r of rentals) {
@@ -62,11 +65,21 @@ export async function mapConsoles(supabase, rows) {
     countByConsole.set(r.console_id, (countByConsole.get(r.console_id) ?? 0) + 1);
     if (ACTIVE_RENTAL.includes(r.status)) activeCustomerByConsole.set(r.console_id, r.customer_id);
   }
+  const repairing = new Set(
+    maintenance.filter((m) => m.status === "open" || m.status === "in_progress").map((m) => m.console_id),
+  );
   const customers = await mapById(supabase, "customers", [...activeCustomerByConsole.values()], "id,full_name");
   return rows.map((c) => {
     const renterId = activeCustomerByConsole.get(c.id);
+    const status = c.status === "retired"
+      ? "retired"
+      : activeCustomerByConsole.has(c.id)
+        ? "rented"
+        : repairing.has(c.id) ? "maintenance" : "available";
     return {
       ...c,
+      status,
+      tracker_id: c.tracker_id ?? null,
       current_renter: renterId ? (customers.get(renterId)?.full_name ?? null) : null,
       rentals_count: countByConsole.get(c.id) ?? 0,
     };

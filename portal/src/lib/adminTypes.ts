@@ -15,16 +15,54 @@ export type PaymentStatus = "unpaid" | "paid";
 export interface ConsoleUnit {
   id: string;
   unit_code: string;
+  name: string | null;
   model: string;
   serial_number: string | null;
   status: ConsoleStatus;
   condition_grade: ConditionGrade;
+  tracker_id: string | null;
   current_renter: string | null;
   rentals_count: number;
   last_audit_at: string | null;
   purchased_at: string | null;
   notes: string | null;
   created_at: string;
+}
+
+export interface ConsoleLocation {
+  lat: number;
+  lng: number;
+  last_seen: string | null;
+  tracker_id: string;
+  unit_code: string;
+}
+
+export interface ConsoleAccessory {
+  id: string;
+  console_id: string;
+  name: string;
+  quantity: number;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface ConsoleMedia {
+  id: string;
+  console_id: string;
+  kind: "photo" | "document";
+  label: string | null;
+  storage_path: string;
+  file_name: string | null;
+  mime_type: string | null;
+  size_bytes: number | null;
+  created_at: string;
+  url: string | null;
+}
+
+export interface ConsoleDetail {
+  item: ConsoleUnit;
+  accessories: ConsoleAccessory[];
+  media: ConsoleMedia[];
 }
 
 export interface MaintenanceRecord {

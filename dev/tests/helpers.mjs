@@ -8,17 +8,23 @@ import { makeRef } from "../../supabase/functions/app/lib/pricing.mjs";
 export const ADMIN_PASSWORD = "test-admin-password";
 export const ORIGIN = "https://portal.test";
 export const ISSUER = "https://auth.test";
+export const TRACKER_STUB_URL = "https://tracker.test/devices";
 
 export function setup(overrides = {}) {
   setTestIssuer(ISSUER);
   configureAuth({ issuer: ISSUER, jwksUrl: testJwksUrl() });
   const supabase = createFakeSupabase();
-  const values = { ADMIN_PASSWORD, CORS_ORIGINS: ORIGIN, ...overrides };
+  const values = {
+    ADMIN_PASSWORD, CORS_ORIGINS: ORIGIN,
+    TRACKER_API_URL: TRACKER_STUB_URL, TRACKER_API_KEY: "test-tracker-key",
+    ...overrides,
+  };
   return { supabase, env: (n) => values[n] };
 }
 
 // Serve the test JWKS through a fetch stub; `state.keys` can be swapped to
 // simulate signing-key rotation, `state.fetches` counts JWKS requests.
+// Also answers the tracker proxy URL so admin_console_location is exercised.
 export function installJwksStub() {
   const state = { fetches: 0, keys: null };
   const realFetch = globalThis.fetch;
@@ -27,6 +33,11 @@ export function installJwksStub() {
       state.fetches += 1;
       const keys = state.keys ?? [(await testKeys()).publicJwk];
       return Response.json({ keys });
+    }
+    if (String(input).startsWith(TRACKER_STUB_URL)) {
+      return Response.json({
+        data: { latitude: -6.7924, longitude: 39.2083, last_seen: "2026-11-29T10:00:00Z" },
+      });
     }
     return realFetch(input, init);
   };

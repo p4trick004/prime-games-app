@@ -489,10 +489,31 @@ async function handleAdminStats(request, supabase) {
     if (error || !Number.isSafeInteger(count)) throw new Error("count_unavailable");
     return count;
   };
+  // Console status is derived, never stored for display: retired flag wins,
+  // then an active rental, then an open repair ticket, else available.
+  const consoleBuckets = async () => {
+    const [consolesRes, rentalsRes, maintRes] = await Promise.all([
+      supabase.from("consoles").select("id,status").limit(1000),
+      supabase.from("rentals").select("console_id").in("status", ["active", "overdue"]).limit(1000),
+      supabase.from("maintenance").select("console_id").in("status", ["open", "in_progress"]).limit(1000),
+    ]);
+    if (consolesRes.error || rentalsRes.error || maintRes.error) throw new Error("count_unavailable");
+    const rows = consolesRes.data ?? [];
+    const rentedIds = new Set((rentalsRes.data ?? []).map((r) => r.console_id));
+    const maintIds = new Set((maintRes.data ?? []).map((m) => m.console_id));
+    const out = { total: rows.length, available: 0, rented: 0, maintenance: 0, retired: 0 };
+    for (const c of rows) {
+      if (c.status === "retired") out.retired += 1;
+      else if (rentedIds.has(c.id)) out.rented += 1;
+      else if (maintIds.has(c.id)) out.maintenance += 1;
+      else out.available += 1;
+    }
+    return out;
+  };
   try {
     const [
       pending, confirmed, delivered, totalBookings, unpaid,
-      consolesTotal, consolesAvailable, consolesRented, consolesMaint, consolesRetired,
+      fleet,
       maintOpen, maintProgress, gamesTotal, gamesAvailable, incidentsOpen,
       outstandingMap, revenue,
     ] = await Promise.all([
@@ -501,11 +522,7 @@ async function handleAdminStats(request, supabase) {
       countOf("bookings", [["status", "delivered"]]),
       countOf("bookings", []),
       countOf("bookings", [["payment_status", "unpaid"]]),
-      countOf("consoles", []),
-      countOf("consoles", [["status", "available"]]),
-      countOf("consoles", [["status", "rented"]]),
-      countOf("consoles", [["status", "maintenance"]]),
-      countOf("consoles", [["status", "retired"]]),
+      consoleBuckets(),
       countOf("maintenance", [["status", "open"]]),
       countOf("maintenance", [["status", "in_progress"]]),
       countOf("games", []),
@@ -521,8 +538,8 @@ async function handleAdminStats(request, supabase) {
       stats: {
         pending, confirmed, active: confirmed + delivered, unpaid,
         total_bookings: totalBookings, revenue: revenue.revenue, revenue_today: revenue.revenueToday, outstanding,
-        consoles_total: consolesTotal, consoles_available: consolesAvailable,
-        consoles_rented: consolesRented, consoles_maintenance: consolesMaint, consoles_retired: consolesRetired,
+        consoles_total: fleet.total, consoles_available: fleet.available,
+        consoles_rented: fleet.rented, consoles_maintenance: fleet.maintenance, consoles_retired: fleet.retired,
         maintenance_open: maintOpen + maintProgress,
         games_total: gamesTotal, games_available: gamesAvailable,
         incidents_open: incidentsOpen,
@@ -711,11 +728,14 @@ async function handleAdminRentalOverdue(request, supabase) {
 
 // ============================ ADMIN: entity specs ============================
 
+// Status is not editable: it is derived from rentals + open maintenance tickets
+// (see lib/mapping.mjs mapConsoles). Retirement is its own action.
 const CONSOLE_SPEC = {
+  name: { type: "str", min: 1, max: 80 },
   unit_code: { type: "str", min: 2, max: 32 },
   model: { type: "str", min: 2, max: 64 },
   serial_number: { type: "str", min: 2, max: 64 },
-  status: { type: "enum", allowed: CONSOLE_STATUSES },
+  tracker_id: { type: "str", min: 1, max: 120 },
   condition_grade: { type: "enum", allowed: CONSOLE_CONDITIONS },
   last_audit_at: { type: "iso" },
   purchased_at: { type: "iso" },
@@ -751,11 +771,13 @@ const INCIDENT_SPEC = {
 
 // ---- Consoles ----
 async function handleAdminConsoles(request, supabase) {
-  const p = new URL(request.url).searchParams;
-  const r = await listRows(supabase, "consoles", { order: "unit_code", orderAsc: true, filters: { status: p.get("status") }, guards: { status: CONSOLE_STATUSES } });
+  const status = new URL(request.url).searchParams.get("status");
+  if (status && !CONSOLE_STATUSES.includes(status)) return bad();
+  const r = await listRows(supabase, "consoles", { order: "unit_code", orderAsc: true });
   if (r.badInput) return bad();
   if (r.failed) return failed();
-  return json({ ok: true, items: await mapConsoles(supabase, r.data) });
+  const items = await mapConsoles(supabase, r.data);
+  return json({ ok: true, items: status ? items.filter((c) => c.status === status) : items });
 }
 async function handleAdminConsoleCreate(request, supabase) {
   const body = await readJsonBody(request);
@@ -763,11 +785,12 @@ async function handleAdminConsoleCreate(request, supabase) {
   const parsed = collectFields(body, CONSOLE_SPEC);
   if (parsed.error) return bad();
   const f = parsed.fields;
-  if (!hasRequired(f, ["unit_code", "model", "status", "condition_grade"])) return bad();
+  if (!hasRequired(f, ["unit_code", "model", "condition_grade"])) return bad();
   if (!/^[A-Za-z0-9][A-Za-z0-9\- ]{1,31}$/.test(f.unit_code)) return bad();
   const row = {
-    id: crypto.randomUUID(), unit_code: f.unit_code, model: f.model, serial_number: f.serial_number ?? null,
-    status: f.status, condition_grade: f.condition_grade,
+    id: crypto.randomUUID(), unit_code: f.unit_code, model: f.model, name: f.name ?? null,
+    serial_number: f.serial_number ?? null,
+    status: "available", condition_grade: f.condition_grade, tracker_id: f.tracker_id ?? null,
     last_audit_at: f.last_audit_at ?? null, purchased_at: f.purchased_at ?? null, notes: f.notes ?? null,
   };
   const { data, error } = await supabase.from("consoles").insert(row).select("*").single();
@@ -778,6 +801,7 @@ async function handleAdminConsoleCreate(request, supabase) {
 async function handleAdminConsoleUpdate(request, supabase) {
   const body = await readJsonBody(request);
   if (!body || typeof body.id !== "string" || !UUID_RE.test(body.id)) return bad();
+  if (Object.hasOwn(body, "status")) return json({ error: "status_is_derived" }, 400);
   const parsed = collectFields(body, CONSOLE_SPEC);
   if (parsed.error) return bad();
   const fields = parsed.fields;
@@ -788,6 +812,233 @@ async function handleAdminConsoleUpdate(request, supabase) {
   if (!data) return json({ error: "not_found" }, 404);
   const [item] = await mapConsoles(supabase, [data]);
   return json({ ok: true, item });
+}
+async function handleAdminConsoleRetire(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || typeof body.id !== "string" || !UUID_RE.test(body.id) || typeof body.retired !== "boolean") return bad();
+  const { data: con, error } = await supabase.from("consoles").select("id,status").eq("id", body.id).maybeSingle();
+  if (error) return failed();
+  if (!con) return json({ error: "not_found" }, 404);
+  if (body.retired && con.status !== "retired") {
+    const { data: active, error: rErr } = await supabase.from("rentals").select("id")
+      .eq("console_id", body.id).in("status", ["active", "overdue"]).limit(1);
+    if (rErr) return failed();
+    if (Array.isArray(active) && active.length > 0) return json({ error: "console_in_use" }, 409);
+  }
+  const { data, error: uErr } = await supabase.from("consoles")
+    .update({ status: body.retired ? "retired" : "available" }).eq("id", body.id).select("*").maybeSingle();
+  if (uErr) return failed();
+  const [item] = await mapConsoles(supabase, [data]);
+  return json({ ok: true, item });
+}
+
+// Tracker proxy: the provider URL/key live in Supabase secrets, never the
+// portal. TRACKER_API_URL may contain {id}; otherwise ?device_id= is appended.
+// Expected JSON (either bare or under `data`/`location`): lat/lng + last-seen.
+const TRACKER_TIMEOUT_MS = 8000;
+async function handleAdminConsoleLocation(request, supabase, env) {
+  const id = new URL(request.url).searchParams.get("id");
+  if (!id || !UUID_RE.test(id)) return bad();
+  const { data: con, error } = await supabase.from("consoles").select("id,unit_code,tracker_id").eq("id", id).maybeSingle();
+  if (error) return failed();
+  if (!con) return json({ error: "not_found" }, 404);
+  const trackerId = typeof con.tracker_id === "string" ? con.tracker_id.trim() : "";
+  if (!trackerId) return json({ error: "tracker_not_linked" }, 409);
+  const base = String(env("TRACKER_API_URL") ?? "").trim();
+  if (!base) return json({ error: "tracker_not_configured" }, 503);
+  const url = base.includes("{id}")
+    ? base.replaceAll("{id}", encodeURIComponent(trackerId))
+    : `${base}${base.includes("?") ? "&" : "?"}device_id=${encodeURIComponent(trackerId)}`;
+  const key = String(env("TRACKER_API_KEY") ?? "").trim();
+  let res;
+  try {
+    res = await fetch(url, {
+      headers: { accept: "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+      signal: AbortSignal.timeout(TRACKER_TIMEOUT_MS),
+    });
+  } catch {
+    return json({ error: "tracker_unreachable" }, 502);
+  }
+  if (!res.ok) return json({ error: "tracker_unreachable" }, 502);
+  let payload;
+  try { payload = await res.json(); } catch { return json({ error: "tracker_invalid_response" }, 502); }
+  const src = payload && typeof payload === "object" && payload.data && typeof payload.data === "object" ? payload.data : payload;
+  const loc = src && typeof src === "object" && src.location && typeof src.location === "object" ? src.location : src;
+  const num = (v) => {
+    const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : null;
+    return Number.isFinite(n) ? n : null;
+  };
+  const lat = num(loc?.lat ?? loc?.latitude);
+  const lng = num(loc?.lng ?? loc?.lon ?? loc?.longitude);
+  if (lat === null || lng === null || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return json({ error: "tracker_invalid_response" }, 502);
+  }
+  const seen = [src?.last_seen, src?.lastSeen, src?.time, src?.timestamp, src?.updated_at, loc?.last_seen, loc?.timestamp]
+    .find((v) => typeof v === "string" && v.trim() !== "");
+  return json({
+    ok: true,
+    location: { lat, lng, last_seen: seen ?? null, tracker_id: trackerId, unit_code: con.unit_code },
+  });
+}
+
+// ---- Console assets: details, accessories, photos/documents ----
+const CONSOLE_ASSET_BUCKET = "console-assets";
+const CONSOLE_MEDIA_MIME = {
+  photo: ["image/jpeg", "image/png", "image/webp"],
+  document: ["image/jpeg", "image/png", "application/pdf"],
+};
+const CONSOLE_MEDIA_LIMIT = 30;
+const ACCESSORY_LIMIT = 40;
+
+async function loadConsoleRow(supabase, id) {
+  const { data, error } = await supabase.from("consoles").select("*").eq("id", id).maybeSingle();
+  if (error) throw new Error("database_request_failed");
+  return data ?? null;
+}
+
+async function handleAdminConsoleDetail(request, supabase) {
+  const id = new URL(request.url).searchParams.get("id");
+  if (!id || !UUID_RE.test(id)) return bad();
+  try {
+    const con = await loadConsoleRow(supabase, id);
+    if (!con) return json({ error: "not_found" }, 404);
+    const [accRes, mediaRes] = await Promise.all([
+      supabase.from("console_accessories").select("*").eq("console_id", id).order("created_at"),
+      supabase.from("console_media").select("*").eq("console_id", id).order("created_at"),
+    ]);
+    if (accRes.error || mediaRes.error) return failed();
+    const [item] = await mapConsoles(supabase, [con]);
+    const media = [];
+    for (const m of mediaRes.data ?? []) {
+      let url = null;
+      try {
+        const objectName = String(m.storage_path).replace(`${CONSOLE_ASSET_BUCKET}/`, "");
+        const { data } = await supabase.storage.from(CONSOLE_ASSET_BUCKET).createSignedUrl(objectName, 300);
+        url = data?.signedUrl ?? null;
+      } catch { /* leave the row visible without a preview */ }
+      media.push({ ...m, url });
+    }
+    return json({ ok: true, item, accessories: accRes.data ?? [], media });
+  } catch { return failed(); }
+}
+
+// Replace a unit's accessory list in one shot (the UI edits the whole list).
+async function handleAdminConsoleAccessoriesSet(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || typeof body.console_id !== "string" || !UUID_RE.test(body.console_id) || !Array.isArray(body.items)) return bad();
+  if (body.items.length > ACCESSORY_LIMIT) return json({ error: "too_many_accessories" }, 400);
+  const rows = [];
+  const seen = new Set();
+  for (const raw of body.items) {
+    if (!raw || typeof raw !== "object") return bad();
+    const name = typeof raw.name === "string" ? raw.name.trim() : "";
+    if (name.length < 1 || name.length > 80) return bad();
+    if (seen.has(name.toLowerCase())) return json({ error: "duplicate_accessory" }, 400);
+    seen.add(name.toLowerCase());
+    const quantity = raw.quantity === undefined ? 1 : Number(raw.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) return bad();
+    const notes = raw.notes === undefined || raw.notes === null ? null : String(raw.notes).trim();
+    if (notes !== null && notes.length > 300) return bad();
+    rows.push({ id: crypto.randomUUID(), console_id: body.console_id, name, quantity, notes: notes || null });
+  }
+  try {
+    const con = await loadConsoleRow(supabase, body.console_id);
+    if (!con) return json({ error: "not_found" }, 404);
+    const del = await supabase.from("console_accessories").delete().eq("console_id", body.console_id);
+    if (del.error) return failed();
+    for (const row of rows) {
+      const { error } = await supabase.from("console_accessories").insert(row);
+      if (error) return failed();
+    }
+    const { data, error } = await supabase.from("console_accessories").select("*").eq("console_id", body.console_id).order("created_at");
+    if (error) return failed();
+    return json({ ok: true, items: data ?? [] });
+  } catch { return failed(); }
+}
+
+async function consoleMediaCount(supabase, consoleId) {
+  const { count, error } = await supabase.from("console_media").select("id", { count: "exact" }).eq("console_id", consoleId).limit(1);
+  if (error || !Number.isSafeInteger(count)) throw new Error("count_unavailable");
+  return count;
+}
+
+async function handleAdminConsoleMediaUploadUrl(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || typeof body.console_id !== "string" || !UUID_RE.test(body.console_id)) return bad();
+  const kind = body.kind;
+  const mime = body.mime_type;
+  if (!Object.hasOwn(CONSOLE_MEDIA_MIME, kind)) return bad();
+  if (typeof mime !== "string" || !CONSOLE_MEDIA_MIME[kind].includes(mime)) return bad();
+  try {
+    const con = await loadConsoleRow(supabase, body.console_id);
+    if (!con) return json({ error: "not_found" }, 404);
+    if (await consoleMediaCount(supabase, body.console_id) >= CONSOLE_MEDIA_LIMIT) {
+      return json({ error: "media_limit_reached" }, 409);
+    }
+    const objectName = `${body.console_id}/${crypto.randomUUID()}`;
+    const { data, error } = await supabase.storage.from(CONSOLE_ASSET_BUCKET).createSignedUploadUrl(objectName);
+    if (error || !data) return json({ error: "storage_unavailable" }, 503);
+    return json({
+      ok: true,
+      bucket: CONSOLE_ASSET_BUCKET,
+      path: objectName,
+      storage_path: `${CONSOLE_ASSET_BUCKET}/${objectName}`,
+      token: data.token,
+      upload_url: data.signedUrl,
+      kind,
+      mime_type: mime,
+    });
+  } catch { return failed(); }
+}
+
+async function handleAdminConsoleMediaRegister(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || typeof body.console_id !== "string" || !UUID_RE.test(body.console_id)) return bad();
+  const kind = body.kind;
+  if (!Object.hasOwn(CONSOLE_MEDIA_MIME, kind)) return bad();
+  const prefix = `${CONSOLE_ASSET_BUCKET}/${body.console_id}/`;
+  const path = body.storage_path;
+  if (typeof path !== "string" || !path.startsWith(prefix) || path.length > prefix.length + 64
+      || path.slice(prefix.length).includes("/")) return bad();
+  const mime = body.mime_type;
+  if (mime != null && (typeof mime !== "string" || !CONSOLE_MEDIA_MIME[kind].includes(mime))) return bad();
+  const size = body.size_bytes;
+  if (size != null && (!Number.isInteger(size) || size < 0 || size > 10485760)) return bad();
+  const fileName = typeof body.file_name === "string" && body.file_name.trim() ? body.file_name.trim().slice(0, 200) : null;
+  const label = typeof body.label === "string" && body.label.trim()
+    ? body.label.trim().slice(0, 120)
+    : kind === "document" ? fileName : null;
+  try {
+    const con = await loadConsoleRow(supabase, body.console_id);
+    if (!con) return json({ error: "not_found" }, 404);
+    if (await consoleMediaCount(supabase, body.console_id) >= CONSOLE_MEDIA_LIMIT) {
+      return json({ error: "media_limit_reached" }, 409);
+    }
+    const { data, error } = await supabase.from("console_media").insert({
+      id: crypto.randomUUID(), console_id: body.console_id, kind, label,
+      storage_path: path, file_name: fileName, mime_type: mime ?? null,
+      size_bytes: size ?? null, uploaded_by: "admin",
+    }).select("*").single();
+    if (error) return json({ error: error.code === "23505" ? "duplicate_media" : "database_request_failed" }, error.code === "23505" ? 409 : 503);
+    return json({ ok: true, item: data });
+  } catch { return failed(); }
+}
+
+async function handleAdminConsoleMediaRemove(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || typeof body.media_id !== "string" || !UUID_RE.test(body.media_id)) return bad();
+  try {
+    const { data: row, error } = await supabase.from("console_media").select("*").eq("id", body.media_id).maybeSingle();
+    if (error) return failed();
+    if (!row) return json({ error: "not_found" }, 404);
+    const del = await supabase.from("console_media").delete().eq("id", row.id);
+    if (del.error) return failed();
+    try {
+      const objectName = String(row.storage_path).replace(`${CONSOLE_ASSET_BUCKET}/`, "");
+      await supabase.storage.from(CONSOLE_ASSET_BUCKET).remove([objectName]);
+    } catch { /* an orphaned object is harmless */ }
+    return json({ ok: true, removed: row.id });
+  } catch { return failed(); }
 }
 
 // ---- Maintenance ----
@@ -1109,6 +1360,8 @@ const ADMIN_GET = {
   admin_links: handleAdminLinks,
   admin_rentals: handleAdminRentals,
   admin_consoles: handleAdminConsoles,
+  admin_console_detail: handleAdminConsoleDetail,
+  admin_console_location: handleAdminConsoleLocation,
   admin_maintenance: handleAdminMaintenance,
   admin_games: handleAdminGames,
   admin_transactions: handleAdminTransactions,
@@ -1127,6 +1380,11 @@ const ADMIN_POST = {
   admin_rental_overdue: handleAdminRentalOverdue,
   admin_console_create: handleAdminConsoleCreate,
   admin_console_update: handleAdminConsoleUpdate,
+  admin_console_retire: handleAdminConsoleRetire,
+  admin_console_accessories_set: handleAdminConsoleAccessoriesSet,
+  admin_console_media_upload_url: handleAdminConsoleMediaUploadUrl,
+  admin_console_media_register: handleAdminConsoleMediaRegister,
+  admin_console_media_remove: handleAdminConsoleMediaRemove,
   admin_maintenance_create: handleAdminMaintenanceCreate,
   admin_maintenance_update: handleAdminMaintenanceUpdate,
   admin_game_create: handleAdminGameCreate,
@@ -1166,7 +1424,7 @@ async function dispatch({ request, supabase, env }) {
       if (denied) return denied;
       if (Object.hasOwn(ADMIN_GET, action)) {
         if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-        return await ADMIN_GET[action](request, supabase);
+        return await ADMIN_GET[action](request, supabase, env);
       }
       if (Object.hasOwn(ADMIN_POST, action)) {
         if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);

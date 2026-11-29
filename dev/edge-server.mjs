@@ -21,6 +21,9 @@ const ENV = {
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD ?? "local-test-admin",
   // Harness only: the vite portal dev server (4175) proxies /functions here.
   CORS_ORIGINS: [PORT, 4175].flatMap((p) => [`http://127.0.0.1:${p}`, `http://localhost:${p}`]).join(","),
+  // Harness only: point at a local tracker stub to exercise admin_console_location.
+  TRACKER_API_URL: process.env.TRACKER_API_URL ?? "",
+  TRACKER_API_KEY: process.env.TRACKER_API_KEY ?? "",
 };
 
 setTestIssuer(`http://127.0.0.1:${PORT}`);

@@ -13,7 +13,7 @@ const TABLES = [
   "customers", "customer_links", "customer_contact_history", "customer_credit_events",
   "bookings", "booking_games", "rentals", "payments", "consoles", "games",
   "maintenance", "incidents", "kyc_documents", "kyc_audit", "profiles",
-  "admin_settings",
+  "admin_settings", "console_accessories", "console_media",
 ];
 
 // Nullable unique columns only enforced when the value is non-null.
@@ -32,6 +32,8 @@ const UNIQUE = {
   incidents: [["id"], ["ref"]],
   kyc_documents: [["id"], ["storage_path"]],
   kyc_audit: [["id"]],
+  console_accessories: [["id"]],
+  console_media: [["id"], ["storage_path"]],
   profiles: [["id"]],
   admin_settings: [["id"]],
 };
@@ -276,6 +278,9 @@ export function createFakeSupabase() {
     const consoleRow = byId("consoles", a.p_console_id);
     if (!consoleRow) fail("P0002", "console_not_found");
     if (consoleRow.status !== "available") fail("P0001", "console_not_available");
+    if (tables.maintenance.some((m) => m.console_id === consoleRow.id && ["open", "in_progress"].includes(m.status))) {
+      fail("P0001", "console_in_maintenance");
+    }
     const existing = tables.rentals.filter((r) => r.booking_id === a.p_booking_id);
     if (existing.some((r) => ["active", "overdue", "returned"].includes(r.status))) fail("P0001", "rental_already_exists");
     const start = a.p_start_at ?? now();
@@ -483,6 +488,7 @@ export function createFakeSupabase() {
           async createSignedUploadUrl(path) { return { data: { signedUrl: `${storageOrigin}/storage/v1/object/upload/sign/${bucket}/${path}?token=fake`, token: "fake", path }, error: null }; },
           async createSignedUrl(path, expires) { return { data: { signedUrl: `${storageOrigin}/storage/v1/object/sign/${bucket}/${path}?token=fake&expires=${expires}` }, error: null }; },
           async upload() { return { data: { path: "fake" }, error: null }; },
+            async remove() { return { data: [], error: null }; },
         };
       },
     },

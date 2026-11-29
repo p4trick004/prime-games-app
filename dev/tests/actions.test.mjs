@@ -1,4 +1,4 @@
-// End-to-end lifecycle exercising ALL 43 router actions against the local fake,
+// End-to-end lifecycle exercising ALL 51 router actions against the local fake,
 // with a coverage assertion so a new/removed action fails this suite.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -17,16 +17,17 @@ const ALL_ACTIONS = [
   "create_booking", "booking_payment_complete", "register_customer", "link_guest", "kyc_submit", "kyc_upload_url", "kyc_register",
   "admin_login",
   "admin_bookings", "admin_stats", "admin_customers", "admin_credit_events", "admin_links",
-  "admin_rentals", "admin_consoles", "admin_maintenance", "admin_games", "admin_transactions",
+  "admin_rentals", "admin_consoles", "admin_console_location", "admin_console_detail", "admin_maintenance", "admin_games", "admin_transactions",
   "admin_incidents", "admin_kyc", "admin_kyc_url",
   "admin_booking_update", "admin_customer_update", "admin_link_approve", "admin_link_reject",
   "admin_rental_handover", "admin_rental_return", "admin_rental_overdue",
-  "admin_console_create", "admin_console_update", "admin_maintenance_create", "admin_maintenance_update",
+  "admin_console_create", "admin_console_update", "admin_console_retire", "admin_maintenance_create", "admin_maintenance_update",
+  "admin_console_accessories_set", "admin_console_media_upload_url", "admin_console_media_register", "admin_console_media_remove",
   "admin_game_create", "admin_game_update", "admin_transaction_create", "admin_transaction_update",
   "admin_refund", "admin_incident_create", "admin_incident_update", "admin_kyc_verify",
 ];
 
-test("full lifecycle covers all 44 actions", async () => {
+test("full lifecycle covers all 51 actions", async () => {
   const ctx = setup();
   resetJwksCache();
   const covered = new Set();
@@ -101,13 +102,66 @@ test("full lifecycle covers all 44 actions", async () => {
   // --- inventory: console, maintenance, game ---
   const con = await post("admin_console_create", { unit_code: "PS5-01", model: "PS5 Digital", status: "available", condition_grade: "good" }, A);
   const consoleId = con.item.id;
+  assert.equal(con.item.status, "available", "status is derived, incoming value ignored");
   const consoles = await hit("admin_consoles", A);
   assert.ok(consoles.items.some((c) => c.id === consoleId));
-  await post("admin_console_update", { id: consoleId, notes: "Front desk unit" }, A);
+  const linked = await post("admin_console_update", { id: consoleId, notes: "Front desk unit", tracker_id: "TRK-1" }, A);
+  assert.equal(linked.item.tracker_id, "TRK-1");
+  const loc = await hit("admin_console_location", { ...A, params: { id: consoleId } });
+  assert.equal(loc.location.lat, -6.7924);
+  assert.equal(loc.location.lng, 39.2083);
   const maint = await post("admin_maintenance_create", { console_id: consoleId, issue: "HDMI port loose", status: "open", priority: "high" }, A);
   const maintList = await hit("admin_maintenance", A);
   assert.ok(maintList.items.some((m) => m.id === maint.item.id));
+  const duringRepair = await hit("admin_consoles", A);
+  assert.equal(duringRepair.items.find((c) => c.id === consoleId).status, "maintenance");
+  // A unit under an open ticket cannot be handed over.
+  const blocked = await call(ctx, "admin_rental_handover", { method: "POST", admin, body: { booking_id: guestBookingId, console_id: consoleId } });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.error, "console_in_maintenance");
   await post("admin_maintenance_update", { id: maint.item.id, status: "resolved", resolved_at: new Date().toISOString() }, A);
+  const afterRepair = await hit("admin_consoles", A);
+  assert.equal(afterRepair.items.find((c) => c.id === consoleId).status, "available");
+  await post("admin_console_retire", { id: consoleId, retired: true }, A);
+  const retiredList = await hit("admin_consoles", A);
+  assert.equal(retiredList.items.find((c) => c.id === consoleId).status, "retired");
+  await post("admin_console_retire", { id: consoleId, retired: false }, A);
+
+  // --- console assets: name, accessories, photos, documents ---
+  const named = await post("admin_console_update", { id: consoleId, name: "Front desk unit" }, A);
+  assert.equal(named.item.name, "Front desk unit");
+  const acc = await post("admin_console_accessories_set", {
+    console_id: consoleId,
+    items: [{ name: "DualSense controller", quantity: 2 }, { name: "HDMI 2.1 cable" }],
+  }, A);
+  assert.equal(acc.items.length, 2);
+  const dupAcc = await call(ctx, "admin_console_accessories_set", {
+    method: "POST", admin, body: { console_id: consoleId, items: [{ name: "Cable" }, { name: "cable" }] },
+  });
+  assert.equal(dupAcc.status, 400);
+  assert.equal(dupAcc.body.error, "duplicate_accessory");
+  const photoSlot = await post("admin_console_media_upload_url", { console_id: consoleId, kind: "photo", mime_type: "image/jpeg" }, A);
+  assert.ok(photoSlot.storage_path.startsWith(`console-assets/${consoleId}/`));
+  assert.ok(photoSlot.token);
+  const photo = await post("admin_console_media_register", {
+    console_id: consoleId, kind: "photo", storage_path: photoSlot.storage_path,
+    mime_type: "image/jpeg", size_bytes: 2048, file_name: "front.jpg",
+  }, A);
+  const docSlot = await post("admin_console_media_upload_url", { console_id: consoleId, kind: "document", mime_type: "application/pdf" }, A);
+  const doc = await post("admin_console_media_register", {
+    console_id: consoleId, kind: "document", storage_path: docSlot.storage_path,
+    mime_type: "application/pdf", size_bytes: 4096, file_name: "invoice.pdf",
+  }, A);
+  assert.equal(doc.item.label, "invoice.pdf", "documents default their label to the file name");
+  const detail = await hit("admin_console_detail", { ...A, params: { id: consoleId } });
+  assert.equal(detail.item.name, "Front desk unit");
+  assert.equal(detail.accessories.length, 2);
+  assert.ok(detail.media.some((m) => m.id === photo.item.id));
+  assert.ok(detail.media.filter((m) => m.kind === "photo").every((m) => typeof m.url === "string" && m.url.length > 0));
+  await post("admin_console_media_remove", { media_id: photo.item.id }, A);
+  const afterRemove = await hit("admin_console_detail", { ...A, params: { id: consoleId } });
+  assert.ok(afterRemove.media.every((m) => m.id !== photo.item.id));
+
   const game = await post("admin_game_create", { title: "FC 26", platform: "ps5", media_format: "disc" }, A);
   const games = await hit("admin_games", A);
   assert.ok(games.items.some((g) => g.id === game.item.id));
@@ -127,6 +181,11 @@ test("full lifecycle covers all 44 actions", async () => {
     start_at: "2026-12-01T10:00:00Z", condition_out: "good",
   }, A);
   const rentalId = handover.rental.id;
+  const duringRental = await hit("admin_consoles", A);
+  assert.equal(duringRental.items.find((c) => c.id === consoleId).status, "rented");
+  const busyRetire = await call(ctx, "admin_console_retire", { method: "POST", admin, body: { id: consoleId, retired: true } });
+  assert.equal(busyRetire.status, 409);
+  assert.equal(busyRetire.body.error, "console_in_use");
   const rentals = await hit("admin_rentals", A);
   assert.ok(rentals.items.some((r) => r.id === rentalId));
   await post("admin_rental_overdue", { rental_id: rentalId }, A);
@@ -176,7 +235,7 @@ test("full lifecycle covers all 44 actions", async () => {
   assert.equal(stats.stats.total_bookings, 3);
 
   assert.deepEqual([...covered].sort(), [...ALL_ACTIONS].sort(), "every router action must be exercised");
-  assert.equal(covered.size, 44);
+  assert.equal(covered.size, 51);
 });
 
 test("create_booking rejects invalid input", async () => {
@@ -191,6 +250,55 @@ test("create_booking rejects invalid input", async () => {
   assert.equal((await bad({ payment_method: "paypal" })).status, 400);
 });
 
+test("console tracker location degrades gracefully", async () => {
+  const ctx = setup({ TRACKER_API_URL: "" });
+  const admin = await adminToken(ctx);
+  const con = await call(ctx, "admin_console_create", { method: "POST", admin, body: { unit_code: "PS5-77", model: "PS5 Digital", condition_grade: "good" } });
+  assert.equal(con.status, 200);
+  const id = con.body.item.id;
+  const unlinked = await call(ctx, "admin_console_location", { admin, params: { id } });
+  assert.equal(unlinked.status, 409);
+  assert.equal(unlinked.body.error, "tracker_not_linked");
+  await call(ctx, "admin_console_update", { method: "POST", admin, body: { id, tracker_id: "TRK-9" } });
+  const notConfigured = await call(ctx, "admin_console_location", { admin, params: { id } });
+  assert.equal(notConfigured.status, 503);
+  assert.equal(notConfigured.body.error, "tracker_not_configured");
+  assert.equal((await call(ctx, "admin_console_location", { admin, params: { id: "99999999-9999-4999-8999-999999999999" } })).status, 404);
+});
+
+test("console assets validate input", async () => {
+  const ctx = setup();
+  const admin = await adminToken(ctx);
+  const con = await call(ctx, "admin_console_create", { method: "POST", admin, body: { unit_code: "PS5-88", model: "PS5 Digital", condition_grade: "good" } });
+  const id = con.body.item.id;
+  const missing = "99999999-9999-4999-8999-999999999999";
+  const other = "88888888-8888-4888-8888-888888888888";
+
+  assert.equal((await call(ctx, "admin_console_detail", { admin, params: { id: missing } })).status, 404);
+  assert.equal((await call(ctx, "admin_console_detail", { admin, params: { id: "not-a-uuid" } })).status, 400);
+
+  const tooMany = Array.from({ length: 41 }, (_, i) => ({ name: `Item ${i}` }));
+  const many = await call(ctx, "admin_console_accessories_set", { method: "POST", admin, body: { console_id: id, items: tooMany } });
+  assert.equal(many.status, 400);
+  assert.equal(many.body.error, "too_many_accessories");
+  const zeroQty = await call(ctx, "admin_console_accessories_set", { method: "POST", admin, body: { console_id: id, items: [{ name: "Cable", quantity: 0 }] } });
+  assert.equal(zeroQty.status, 400);
+  assert.equal((await call(ctx, "admin_console_accessories_set", { method: "POST", admin, body: { console_id: missing, items: [] } })).status, 404);
+
+  assert.equal((await call(ctx, "admin_console_media_upload_url", { method: "POST", admin, body: { console_id: id, kind: "photo", mime_type: "application/zip" } })).status, 400);
+  assert.equal((await call(ctx, "admin_console_media_upload_url", { method: "POST", admin, body: { console_id: id, kind: "video", mime_type: "image/jpeg" } })).status, 400);
+  assert.equal((await call(ctx, "admin_console_media_upload_url", { method: "POST", admin, body: { console_id: missing, kind: "photo", mime_type: "image/jpeg" } })).status, 404);
+
+  const foreign = { console_id: id, kind: "photo", storage_path: `console-assets/${other}/abc.jpg`, mime_type: "image/jpeg" };
+  assert.equal((await call(ctx, "admin_console_media_register", { method: "POST", admin, body: foreign })).status, 400);
+  const nested = { console_id: id, kind: "photo", storage_path: `console-assets/${id}/a/b.jpg`, mime_type: "image/jpeg" };
+  assert.equal((await call(ctx, "admin_console_media_register", { method: "POST", admin, body: nested })).status, 400);
+  const oversized = { console_id: id, kind: "photo", storage_path: `console-assets/${id}/abc.jpg`, mime_type: "image/jpeg", size_bytes: 10485761 };
+  assert.equal((await call(ctx, "admin_console_media_register", { method: "POST", admin, body: oversized })).status, 400);
+
+  assert.equal((await call(ctx, "admin_console_media_remove", { method: "POST", admin, body: { media_id: missing } })).status, 404);
+});
+
 test("admin updates reject unknown ids and empty patches", async () => {
   const ctx = setup();
   const admin = await adminToken(ctx);
@@ -198,7 +306,10 @@ test("admin updates reject unknown ids and empty patches", async () => {
   assert.equal((await call(ctx, "admin_booking_update", { method: "POST", admin, body: { id: missing, status: "confirmed" } })).status, 404);
   assert.equal((await call(ctx, "admin_customer_update", { method: "POST", admin, body: { id: missing, customer_tier: "premium" } })).status, 404);
   assert.equal((await call(ctx, "admin_customer_update", { method: "POST", admin, body: { id: missing } })).status, 400);
-  assert.equal((await call(ctx, "admin_console_update", { method: "POST", admin, body: { id: missing, status: "retired" } })).status, 404);
+  assert.equal((await call(ctx, "admin_console_update", { method: "POST", admin, body: { id: missing, notes: "x" } })).status, 404);
+  const statusEdit = await call(ctx, "admin_console_update", { method: "POST", admin, body: { id: missing, status: "retired" } });
+  assert.equal(statusEdit.status, 400);
+  assert.equal(statusEdit.body.error, "status_is_derived");
   assert.equal((await call(ctx, "admin_game_update", { method: "POST", admin, body: { id: missing, status: "retired" } })).status, 404);
   assert.equal((await call(ctx, "admin_maintenance_update", { method: "POST", admin, body: { id: missing, status: "resolved" } })).status, 404);
   assert.equal((await call(ctx, "admin_incident_update", { method: "POST", admin, body: { id: missing, status: "waived" } })).status, 404);
