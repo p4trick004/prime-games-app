@@ -11,6 +11,7 @@ import { fmtStamp } from "../lib/adminLabels";
 import { WHATSAPP_NUMBER } from "../config";
 import { StatCard, Badge, Countdown, Spinner, Empty, Ic } from "../components/ui";
 import { BookingDialog } from "../components/BookingDialog";
+import { NotificationBell, type Notice } from "../components/NotificationBell";
 
 const BOOKING_TONE = {
   pending: "gold", confirmed: "cyan", delivered: "green", completed: "gray", cancelled: "red",
@@ -80,6 +81,34 @@ export function Dashboard() {
   const soonest = activeRentals.find((r) => r.expected_return_at) ?? null;
   const soonestReturnAt = soonest?.expected_return_at ?? null;
 
+  const notices: Notice[] = [];
+  for (const r of activeRentals.slice(0, 2)) {
+    const overdue = r.status === "overdue";
+    notices.push({
+      id: `rental-${r.id}`,
+      title: `${r.unit_code ?? r.booking_ref ?? "PS5"} ${overdue ? "return overdue" : "is with you"}`,
+      sub: r.expected_return_at ? `Due ${fmtStamp(r.expected_return_at)}` : undefined,
+      tone: overdue ? "red" : "cyan",
+    });
+  }
+  if (debt > 0) {
+    notices.push({ id: "balance", title: `Outstanding balance ${fmtTZS(debt)}`, sub: "Settle with M-Pesa or at return", tone: "gold" });
+  }
+  if (next) {
+    notices.push({
+      id: `next-${next.id}`,
+      title: `Next: ${pkgName(next.package_key)} · ${fmtDateShort(next.start_date)}`,
+      sub: `Starts ${fmtTime(next.start_time)} · ${next.ref}`,
+      tone: "green",
+    });
+  }
+  if (linkPending) {
+    notices.push({ id: "link", title: "Guest history link pending", sub: "We'll attach past bookings once verified", tone: "gold", to: "/settings" });
+  }
+  if (!premium) {
+    notices.push({ id: "upgrade", title: "Upgrade to Premium", sub: "Priority delivery and higher credit limits", tone: "gold", to: "/settings" });
+  }
+
   return (
     <>
       <div className="page-head">
@@ -90,7 +119,10 @@ export function Dashboard() {
           </h1>
           <p>Your current rentals, balance and next booking at a glance.</p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => setBookingOpen(true)}><Ic name="plus" size={15} /> Rent Now</button>
+        <div className="page-actions">
+          <NotificationBell items={notices} />
+          <button type="button" className="btn btn-primary" onClick={() => setBookingOpen(true)}><Ic name="plus" size={15} /> Rent Now</button>
+        </div>
       </div>
 
       {errors.length ? (

@@ -49,7 +49,7 @@ const booking = (over = {}) => ({
   id_number: "19900104123456789012",
   ec_name: "Emergency Contact",
   ec_phone: "0712999999",
-  payment_method: "mpesa",
+  payment_method: "now",
   rental_amount: 75000,
   discount: 5000,
   delivery_fee: 0,

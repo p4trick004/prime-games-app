@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
+import brandLogo from "../assets/brand-logo.png";
 
 export const Icon = {
   grid: <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />,
@@ -35,6 +36,16 @@ export function GamepadMark({ size = 20 }: { size?: number }) {
       <rect x="2" y="7" width="20" height="11" rx="5" />
       <path d="M7 11v3M5.5 12.5h3M15.5 11h.01M18 13h.01" />
     </svg>
+  );
+}
+
+// The artwork sits on an opaque black frame, so it lives on a dark plate that
+// reads identically in both themes instead of fighting the light palette.
+export function BrandLogo({ h = 18 }: { h?: number }) {
+  return (
+    <span className="brand-logo">
+      <img src={brandLogo} height={155} width={560} alt="" style={{ height: h }} />
+    </span>
   );
 }
 

@@ -16,7 +16,7 @@ const ZONES = {
   other: { fee: null, en: "Other area", sw: "Eneo lingine" },
 };
 
-const WHATSAPP_NUMBER = "255613138426";
+const WHATSAPP_NUMBER = "255750389393";
 
 const I18N = {
   en: {
@@ -26,31 +26,33 @@ const I18N = {
     "nav.admin": "Admin",
     "hero.badge": "PlayStation 5 rentals · Dar es Salaam",
     "hero.title": "Rent a PS5. At your door in 1–2 hours.",
-    "hero.sub": "Day, weekend or overnight rentals anywhere in Dar es Salaam. Pay with M-Pesa or on delivery — no deposit, just a valid ID and an emergency contact.",
+    "hero.sub": "Day, weekend or overnight rentals anywhere in Dar es Salaam. Pay now or cash on delivery — no deposit, just a valid ID and an emergency contact.",
     "hero.cta1": "Choose a package", "hero.cta2": "How it works",
     "hero.stat1": "Delivery anywhere in Dar es Salaam", "hero.stat2": "Security deposit — ID check only", "hero.stat3": "Night package, per night",
     "packages.pill": "Rental plans",
     "packages.title": "Rental packages",
-    "packages.sub": "Every package includes 1 PS5 console and 2 DualSense controllers, pre-installed and set up at your door. Weekend and Night rentals include up to 5 games of your choice; the Starter arrives with 5 popular titles pre-loaded.",
+    "packages.sub": "Every package includes 1 PS5 console and 2 DualSense controllers, with five pre-installed games, set up at your door. You can rent for up to four days at a time.",
     "pkg.perDay": "/ day", "pkg.perDayShort": "/day", "pkg.perWeekend": "/ weekend", "pkg.perWeekendShort": "/weekend",
     "pkg.perNight": "/ night", "pkg.perNightShort": "/night", "pkg.popular": "Best value", "pkg.select": "Rent this",
     "pkg1.name": "Starter Package", "pkg1.desc": "Flexible day rentals with multi-day discounts.", "pkg1.f1": "1 PS5 console", "pkg1.f2": "2 DualSense controllers",
-    "pkg1.f3": "5 popular games pre-installed", "pkg1.f4": "Multi-day discounts with free delivery",
-    "pkg2.name": "Weekend Package", "pkg2.desc": "Friday to Sunday at a fixed price, delivered free.", "pkg2.f1": "1 PS5 console + 2 DualSense controllers", "pkg2.f2": "Up to 5 games of your choice",
+    "pkg1.f3": "Five pre-installed games", "pkg1.f4": "Multi-day discounts",
+    "pkg2.name": "Weekend Package", "pkg2.desc": "Friday to Sunday at a fixed price, delivered free.", "pkg2.f1": "1 PS5 console + 2 DualSense controllers", "pkg2.f2": "Five pre-installed games",
     "pkg2.f3": "Free delivery and pickup", "pkg2.f4": "Ideal for family weekends",
-    "pkg3.name": "Night Package", "pkg3.desc": "Overnight sessions, delivered at 8:00 PM.", "pkg3.f1": "1 PS5 console + 2 DualSense controllers", "pkg3.f2": "Up to 5 games of your choice",
-    "pkg3.f3": "8:00 PM to 10:00 AM overnight", "pkg3.f4": "Perfect for late-night gaming sessions",
+    "pkg3.name": "Night Package", "pkg3.desc": "Overnight sessions, delivered at 9:00 PM.", "pkg3.f1": "1 PS5 console + 2 DualSense controllers", "pkg3.f2": "Five pre-installed games",
+    "pkg3.f3": "9:00 PM to 9:00 AM overnight", "pkg3.f4": "Perfect for late-night gaming sessions",
     "book.title": "Build your rental",
     "book.sub": "Pick your package, schedule and area — we confirm availability within 30 minutes.",
     "book.step1": "1 · Choose package", "book.step2": "2 · Duration & schedule", "book.step3": "3 · Delivery location",
     "book.step4": "4 · Your details", "book.step5": "5 · ID check & emergency contact", "book.step6": "6 · Payment method",
-    "book.d1": "1 day", "book.d2": "2 days", "book.d3": "3 days", "book.d4": "4 days", "book.d5": "5+ days",
+    "book.d1": "1 day", "book.d2": "2 days", "book.d3": "3 days", "book.d4": "4 days",
     "book.customDays": "Number of days", "book.customNights": "Number of nights",
-    "book.weekendNote": "The Weekend Package covers Friday to Sunday at a fixed TZS 50,000, with free delivery and pickup.",
-    "book.nightNote": "Each night runs from 8:00 PM to 10:00 AM the next morning, at TZS 15,000 per night.",
+    "book.maxNote": "A rental lasts at most four days — book again for a longer stay.",
+    "book.weekendNote": "The Weekend Package starts on a Friday and returns on Sunday at a fixed TZS 50,000, with free delivery and pickup.",
+    "book.nightNote": "Each night runs from 9:00 PM to 9:00 AM the next morning, at TZS 15,000 per night.",
     "book.date": "Booking date", "book.time": "Delivery time",
     "book.pkgErr": "Please choose a package.",
     "book.scheduleErr": "Please choose a booking date and delivery time.",
+    "book.weekendFriErr": "Weekend rentals must start on a Friday.",
     "book.zone": "Your area in Dar es Salaam",
     "zone.goba": "Goba / Kimara / Ubungo — TZS 6,000", "zone.sinza": "Sinza / Mwenge / Makumbusho / Kijitonyama — TZS 8,000",
     "zone.mbezi": "Mbezi Beach / Kawe / Tegeta — TZS 8,000", "zone.kigamboni": "Kigamboni — TZS 10,000",
@@ -60,7 +62,7 @@ const I18N = {
     "book.address": "Street / landmark", "book.addressPh": "e.g. Sinza, near Shabibi supermarket",
     "book.addressErr": "Please enter your street or landmark.",
     "book.name": "Full name", "book.namePh": "e.g. Amina Juma", "book.nameErr": "Please enter your name.",
-    "book.phone": "Phone (M-Pesa & WhatsApp)", "book.phonePh": "07XX XXX XXX or +2557XXXXXXXX",
+    "book.phone": "Phone (WhatsApp)", "book.phonePh": "07XX XXX XXX or +2557XXXXXXXX",
     "book.phoneErr": "Enter a valid Tanzanian number (e.g. 0712345678).",
     "book.idType": "ID type (KYC)", "id.nida": "NIDA ID", "id.licence": "Driver's licence", "id.passport": "Passport",
     "book.idNumber": "ID number", "book.idNumberPh": "e.g. 19900101-12345-67890-12", "book.idErr": "Enter your ID number.",
@@ -68,11 +70,17 @@ const I18N = {
     "book.ecName": "Emergency contact name", "book.ecNamePh": "e.g. Juma Hassan", "book.ecNameErr": "Please enter an emergency contact name.",
     "book.ecPhone": "Emergency contact phone",
     "book.kycNote": "We verify your ID at delivery and return it with the console. No deposit is required.",
-    "pay.mpesa": "M-Pesa after confirmation", "pay.mpesaSub": "We send the Lipa number once confirmed",
-    "pay.cod": "Pay on delivery", "pay.codSub": "Cash or M-Pesa to the rider",
+    "pay.now": "Pay now", "pay.nowSub": "Pay when you confirm the booking",
+    "pay.cod": "Cash on delivery", "pay.codSub": "Pay the rider in cash when the console arrives",
+    "pay.mpesaTitle": "Pay now with M-Pesa",
+    "pay.instruction": "Open M-Pesa → Lipa kwa M-Pesa and pay the total into this merchant till, then tap Payment complete.",
+    "pay.merchantLabel": "Merchant number", "pay.merchantName": "Registered name",
+    "pay.complete": "I've completed payment", "pay.processing": "Recording payment…",
+    "pay.done": "Payment recorded — we'll match it and confirm your booking within 30 minutes.",
+    "pay.err": "We couldn't record your payment. Try again, or message us on WhatsApp and we'll match it.",
     "book.submit": "Confirm booking request",
     "book.sending": "Sending your booking…",
-    "book.note": "No payment now — we confirm availability first, then you pay your way.",
+    "book.note": "No deposit — we confirm availability, then you pay now or in cash on delivery.",
     "sum.title": "Your rental", "sum.package": "Package", "sum.duration": "Duration", "sum.schedule": "Schedule",
     "sum.rental": "Rental cost", "sum.discount": "Discount", "sum.delivery": "Delivery (round trip)",
     "sum.total": "Total due", "sum.free": "Free", "sum.tbd": "To agree with rider",
@@ -85,20 +93,20 @@ const I18N = {
     "conf.retry": "Try sending again",
     "conf.stepsTitle": "What happens next",
     "conf.s1": "Your booking is received in our system — we review and confirm it within 30 minutes (8:00–22:00 EAT). No further action is needed.",
-    "conf.s2mpesa": "You pay via M-Pesa: dial *150*00#, choose Lipa kwa M-Pesa, and use the business number we send you.",
-    "conf.s2cod": "You pay on delivery — cash or M-Pesa directly to the rider when the console arrives.",
+    "conf.s2now": "You chose to pay now — pay into M-Pesa merchant 36980543 (PATRICK DAUDI ABICHI), then tap Payment complete.",
+    "conf.s2cod": "You pay on delivery — cash directly to the rider when the console arrives.",
     "conf.s3": "We deliver and set up within 1–2 hours anywhere in Dar es Salaam, verify your ID, and pick up when your rental ends.",
     "conf.wa": "Send request on WhatsApp", "conf.edit": "Edit my booking",
     "games.title": "Games included",
-    "games.sub": "Weekend and Night rentals include up to 5 games of your choice; the Starter Package arrives pre-loaded with 5 popular titles. Current library highlights — tell us your picks when booking.",
+    "games.sub": "Every rental arrives with five pre-installed games, set up before delivery. Here are a few of the titles you'll find on the console.",
     "genre.shooter": "Shooter", "genre.basketball": "Basketball", "genre.football": "Football", "genre.action": "Action",
     "how.title": "How it works",
     "how.s1t": "Build your rental", "how.s1d": "Choose a package, schedule and your area on this page.",
     "how.s2t": "We confirm in 30 min", "how.s2d": "We call or WhatsApp you to lock in dates and availability.",
-    "how.s3t": "Pay your way", "how.s3d": "M-Pesa after confirmation, or cash / M-Pesa to the rider on delivery. No deposit.",
+    "how.s3t": "Pay your way", "how.s3d": "Pay now, or in cash on delivery to the rider. No deposit.",
     "how.s4t": "We deliver in 1–2 hours", "how.s4d": "Set up at your door anywhere in Dar es Salaam; we pick up when you're done.",
     "del.title": "Delivery areas & fees",
-    "del.sub": "Dar es Salaam only — delivery and pickup within 1–2 hours. Fees cover the round trip; Starter rentals of 2+ days and the Weekend Package include free delivery.",
+    "del.sub": "Dar es Salaam only — delivery and pickup within 1–2 hours. Fees cover the round trip; the Weekend Package includes free delivery.",
     "del.th1": "Area", "del.th2": "Fee",
     "del.goba": "Goba / Kimara / Ubungo", "del.sinza": "Sinza / Mwenge / Makumbusho / Kijitonyama",
     "del.mbezi": "Mbezi Beach / Kawe / Tegeta", "del.kigamboni": "Kigamboni",
@@ -110,15 +118,16 @@ const I18N = {
     "faq.q2": "Which areas do you deliver to?",
     "faq.a2": "All of Dar es Salaam, within 1–2 hours. Listed areas have fixed round-trip fees; if your area is not listed we agree the fee with the rider when confirming.",
     "faq.q3": "How does the Night Package work?",
-    "faq.a3": "We deliver at 8:00 PM and collect at 10:00 AM the next morning — TZS 15,000 per night with the full Starter specs: console, 2 controllers and up to 5 games.",
+    "faq.a3": "We deliver at 9:00 PM and collect at 9:00 AM the next morning — TZS 15,000 per night with five pre-installed games.",
     "faq.q4": "Can I pay on delivery?",
-    "faq.a4": "Yes — cash or M-Pesa directly to the rider when the console arrives. You can also pay by M-Pesa after we confirm your booking.",
+    "faq.a4": "Yes — pay now when you book, or in cash to the rider when the console arrives. No deposit either way.",
     "faq.q5": "What if the PS5 or a controller gets damaged?",
     "faq.a5": "Normal wear is fine. Real damage is charged at repair cost, and water damage or theft at replacement value — which is why we keep an ID and emergency contact on file.",
     "faq.q6": "Can I extend my rental?",
     "faq.a6": "Yes — message us on WhatsApp before your rental ends and pay the extra days. Multi-day discounts still apply to the extended period.",
     "footer.about": "Premium PS5 console rentals in Dar es Salaam, Tanzania — next-gen entertainment delivered to your door.",
     "footer.links": "Quick links", "footer.hub": "Find us",
+    "footer.rules": "Rental rules",
     "footer.loc": "Mbezi Luis, Dar es Salaam, Tanzania",
     "footer.hours": "Pickup hours: 08:00 – 23:00",
     "footer.copy": "© 2026 Prime Games. All rights reserved. Dar es Salaam, Tanzania.",
@@ -130,7 +139,7 @@ const I18N = {
     "dyn.sDiscount": "Discount", "dyn.sDelivery": "Delivery", "dyn.sTotal": "Total",
     "dyn.sName": "Name", "dyn.sPhone": "Phone", "dyn.sAddress": "Address", "dyn.sId": "ID",
     "dyn.sEc": "Emergency contact", "dyn.sPay": "Payment",
-    "dyn.payMpesa": "M-Pesa after confirmation", "dyn.payCod": "Pay on delivery",
+    "dyn.payNow": "Pay now", "dyn.payCod": "Cash on delivery",
     "dyn.free": "Free", "dyn.tbd": "To agree with rider",
     "dyn.waText": (s) => `Hello Prime Games! I'd like to rent a PS5:\n\n${s}\n\nPlease confirm availability.`,
     "doc.title": "Prime Games — PS5 Rentals in Dar es Salaam",
@@ -142,31 +151,33 @@ const I18N = {
     "nav.admin": "Msimamizi",
     "hero.badge": "Kukodisha PlayStation 5 · Dar es Salaam",
     "hero.title": "Kodisha PS5. Kwako mlangoni ndani ya saa 1–2.",
-    "hero.sub": "Kodisha kwa siku, wikendi au usiku popote Dar es Salaam. Lipa kwa M-Pesa au unapopokea — bila amana, kitambulisho halali na mwasiliani wa dharura pekee.",
+    "hero.sub": "Kodisha kwa siku, wikendi au usiku popote Dar es Salaam. Lipa sasa au taslimu unapopokea — bila amana, kitambulisho halali na mwasiliani wa dharura pekee.",
     "hero.cta1": "Chagua kifurushi", "hero.cta2": "Jinsi inavyofanya kazi",
     "hero.stat1": "Usafirishaji popote Dar es Salaam", "hero.stat2": "Amana ya ulinzi — kitambulisho pekee", "hero.stat3": "Kifurushi cha Usiku, kwa usiku",
     "packages.pill": "Vifurushi vya kodisha",
     "packages.title": "Vifurushi vya kukodisha",
-    "packages.sub": "Kila kifurushi kinajumuisha konsoli 1 ya PS5 na vidhibiti 2 vya DualSense, vikiwa vimewekwa tayari mlango wako. Wikendi na Usiku vinajumuisha michezo hadi 5 unayochagua; Starter inakuja na michezo 5 maarufu ikiwa imewekwa tayari.",
+    "packages.sub": "Kila kifurushi kinajumuisha konsoli 1 ya PS5 na vidhibiti 2 vya DualSense, vikiwa na michezo mitano iliyowekwa tayari, mlango wako. Unaweza kukodisha hadi siku nne kwa mara moja.",
     "pkg.perDay": "/ siku", "pkg.perDayShort": "/siku", "pkg.perWeekend": "/ wikendi", "pkg.perWeekendShort": "/wikendi",
     "pkg.perNight": "/ usiku", "pkg.perNightShort": "/usiku", "pkg.popular": "Thamani bora", "pkg.select": "Kodisha hiki",
     "pkg1.name": "Kifurushi cha Kuanzia", "pkg1.desc": "Kodisha kwa siku na mapunguzo ya siku nyingi.", "pkg1.f1": "Konsoli 1 ya PS5", "pkg1.f2": "Vidhibiti 2 vya DualSense",
-    "pkg1.f3": "Michezo 5 maarufu ikiwa imewekwa tayari", "pkg1.f4": "Mapunguzo ya siku nyingi na usafirishaji bure",
-    "pkg2.name": "Kifurushi cha Wikendi", "pkg2.desc": "Ijumaa hadi Jumapili kwa bei fixed, usafirishaji bure.", "pkg2.f1": "Konsoli 1 ya PS5 + vidhibiti 2 vya DualSense", "pkg2.f2": "Michezo hadi 5 unayochagua",
+    "pkg1.f3": "Michezo mitano iliyowekwa tayari", "pkg1.f4": "Mapunguzo ya siku nyingi",
+    "pkg2.name": "Kifurushi cha Wikendi", "pkg2.desc": "Ijumaa hadi Jumapili kwa bei fixed, usafirishaji bure.", "pkg2.f1": "Konsoli 1 ya PS5 + vidhibiti 2 vya DualSense", "pkg2.f2": "Michezo mitano iliyowekwa tayari",
     "pkg2.f3": "Usafirishaji na uchukuzi bure", "pkg2.f4": "Kamili kwa wikendi za familia",
-    "pkg3.name": "Kifurushi cha Usiku", "pkg3.desc": "Vipindi vya usiku, tunapeleka 8:00 PM.", "pkg3.f1": "Konsoli 1 ya PS5 + vidhibiti 2 vya DualSense", "pkg3.f2": "Michezo hadi 5 unayochagua",
-    "pkg3.f3": "Usiku 8:00 PM hadi 10:00 AM", "pkg3.f4": "Kamili kwa vipindi vya usiku",
+    "pkg3.name": "Kifurushi cha Usiku", "pkg3.desc": "Vipindi vya usiku, tunapeleka 9:00 PM.", "pkg3.f1": "Konsoli 1 ya PS5 + vidhibiti 2 vya DualSense", "pkg3.f2": "Michezo mitano iliyowekwa tayari",
+    "pkg3.f3": "Usiku 9:00 PM hadi 9:00 AM", "pkg3.f4": "Kamili kwa vipindi vya usiku",
     "book.title": "Tengeneza oda yako",
     "book.sub": "Chagua kifurushi, ratiba na eneo — tunathibitisha upatikanaji ndani ya dakika 30.",
     "book.step1": "1 · Chagua kifurushi", "book.step2": "2 · Muda na ratiba", "book.step3": "3 · Eneo la usafirishaji",
     "book.step4": "4 · Taarifa zako", "book.step5": "5 · Kitambulisho na mwasiliani wa dharura", "book.step6": "6 · Njia ya malipo",
-    "book.d1": "Siku 1", "book.d2": "Siku 2", "book.d3": "Siku 3", "book.d4": "Siku 4", "book.d5": "Siku 5+",
+    "book.d1": "Siku 1", "book.d2": "Siku 2", "book.d3": "Siku 3", "book.d4": "Siku 4",
     "book.customDays": "Idadi ya siku", "book.customNights": "Idadi ya usiku",
-    "book.weekendNote": "Kifurushi cha Wikendi kinachukua Ijumaa hadi Jumapili kwa bei fixed ya TZS 50,000, pamoja na usafirishaji na uchukuzi bure.",
-    "book.nightNote": "Kila usiku huanza 8:00 PM na kuishia 10:00 AM asubuhi, kwa TZS 15,000 kwa usiku.",
+    "book.maxNote": "Kukodisha hudumu siku nne kwa juu — weka oda nyingine kwa muda mrefu zaidi.",
+    "book.weekendNote": "Kifurushi cha Wikendi huanza Ijumaa na kurudi Jumapili kwa bei fixed ya TZS 50,000, pamoja na usafirishaji na uchukuzi bure.",
+    "book.nightNote": "Kila usiku huanza 9:00 PM na kuishia 9:00 AM asubuhi, kwa TZS 15,000 kwa usiku.",
     "book.date": "Tarehe ya oda", "book.time": "Saa ya kupelekwa",
     "book.pkgErr": "Tafadhali chagua kifurushi.",
     "book.scheduleErr": "Tafadhali chagua tarehe ya oda na saa ya kupelekwa.",
+    "book.weekendFriErr": "Oda za wikendi lazima zianze Ijumaa.",
     "book.zone": "Eneo lako Dar es Salaam",
     "zone.goba": "Goba / Kimara / Ubungo — TZS 6,000", "zone.sinza": "Sinza / Mwenge / Makumbusho / Kijitonyama — TZS 8,000",
     "zone.mbezi": "Mbezi Beach / Kawe / Tegeta — TZS 8,000", "zone.kigamboni": "Kigamboni — TZS 10,000",
@@ -176,7 +187,7 @@ const I18N = {
     "book.address": "Mtaa / alama ya kumbukumbu", "book.addressPh": "mf. Sinza, karibu na supamaket ya Shabibi",
     "book.addressErr": "Tafadhali weka mtaa au alama yako.",
     "book.name": "Jina kamili", "book.namePh": "mf. Amina Juma", "book.nameErr": "Tafadhali weka jina lako.",
-    "book.phone": "Simu (M-Pesa na WhatsApp)", "book.phonePh": "07XX XXX XXX au +2557XXXXXXXX",
+    "book.phone": "Simu (WhatsApp)", "book.phonePh": "07XX XXX XXX au +2557XXXXXXXX",
     "book.phoneErr": "Weka namba sahihi ya Tanzania (mf. 0712345678).",
     "book.idType": "Aina ya kitambulisho (KYC)", "id.nida": "Kitambulisho cha NIDA", "id.licence": "Leseni ya udereva", "id.passport": "Paspoti",
     "book.idNumber": "Namba ya kitambulisho", "book.idNumberPh": "mf. 19900101-12345-67890-12", "book.idErr": "Weka namba ya kitambulisho chako.",
@@ -184,11 +195,17 @@ const I18N = {
     "book.ecName": "Jina la mwasiliani wa dharura", "book.ecNamePh": "mf. Juma Hassan", "book.ecNameErr": "Tafadhali weka jina la mwasiliani wa dharura.",
     "book.ecPhone": "Simu ya mwasiliani wa dharura",
     "book.kycNote": "Tunakagua kitambulisho chako wakati wa kupeleka na kurudisha pamoja na konsoli. Hakuna amana inayohitajika.",
-    "pay.mpesa": "M-Pesa baada ya kuthibitisha", "pay.mpesaSub": "Tutakutumia namba ya Lipa tukithibitisha",
-    "pay.cod": "Lipa unapopokea", "pay.codSub": "Pesa taslimu au M-Pesa kwa rider",
+    "pay.now": "Lipa sasa", "pay.nowSub": "Lipa unapothibitisha oda",
+    "pay.cod": "Lipa taslimu unapopokea", "pay.codSub": "Mlipe rider taslimu konsoli ikifika",
+    "pay.mpesaTitle": "Lipa sasa kwa M-Pesa",
+    "pay.instruction": "Fungua M-Pesa → Lipa kwa M-Pesa, lipa jumla kwenye namba hii ya biashara, kisha gusa Nimekamilisha malipo.",
+    "pay.merchantLabel": "Namba ya biashara", "pay.merchantName": "Jina lililosajiliwa",
+    "pay.complete": "Nimekamilisha malipo", "pay.processing": "Tunarekodi malipo…",
+    "pay.done": "Malipo yamepokelewa — tutayaunganisha na kuthibitisha oda yako ndani ya dakika 30.",
+    "pay.err": "Hatukuweza kurekodi malipo yako. Jaribu tena au tutumie ujumbe kwa WhatsApp tukusaidie.",
     "book.submit": "Thibitisha ombi la oda",
     "book.sending": "Tunatuma oda yako…",
-    "book.note": "Hakuna malipo sasa — tunathibitisha upatikanaji kwanza, kisha unalipa kwa njia yako.",
+    "book.note": "Hakuna amana — tunathibitisha upatikanaji, kisha unalipa sasa au taslimu unapopokea.",
     "sum.title": "Oda yako", "sum.package": "Kifurushi", "sum.duration": "Muda", "sum.schedule": "Ratiba",
     "sum.rental": "Gharama ya kukodisha", "sum.discount": "Punguzo", "sum.delivery": "Usafirishaji (kwenda na kurudi)",
     "sum.total": "Jumla inayolipwa", "sum.free": "Bure", "sum.tbd": "Kukubaliana na rider",
@@ -201,20 +218,20 @@ const I18N = {
     "conf.retry": "Jaribu kutuma tena",
     "conf.stepsTitle": "Kinachofuata",
     "conf.s1": "Oda yako imepokelewa kwenye mfumo wetu — tunaikagua na kuithibitisha ndani ya dakika 30 (8:00–22:00 EAT). Hakuna hatua nyingine inayohitajika.",
-    "conf.s2mpesa": "Unalipa kwa M-Pesa: piga *150*00#, chagua Lipa kwa M-Pesa, na utumie namba ya biashara tutakayokutumia.",
-    "conf.s2cod": "Unalipa unapopokea — pesa taslimu au M-Pesa moja kwa moja kwa rider konsoli kikifika.",
+    "conf.s2now": "Umechagua kulipa sasa — lipa kwa M-Pesa kwenye namba ya biashara 36980543 (PATRICK DAUDI ABICHI), kisha gusa Nimekamilisha malipo.",
+    "conf.s2cod": "Unalipa unapopokea — pesa taslimu moja kwa moja kwa rider konsoli ikifika.",
     "conf.s3": "Tunapeleka na kuweka ndani ya saa 1–2 popote Dar es Salaam, kukagua kitambulisho chako, na kuchukua ukimaliza.",
     "conf.wa": "Tuma ombi kwa WhatsApp", "conf.edit": "Hariri oda yangu",
     "games.title": "Michezo iliyojumuishwa",
-    "games.sub": "Kifurushi cha Wikendi na Usiku vinajumuisha michezo hadi 5 unayochagua; Kifurushi cha Kuanzia kinakuja na michezo 5 maarufu. Hii hapa michache ya sasa — tuambie uchaguzi wako unapoweka oda.",
+    "games.sub": "Kila oda inakuja na michezo mitano iliyowekwa tayari, ikipangwa kabla ya kupelekwa. Hii hapa baadhi ya michezo utakayoipata kwenye konsoli.",
     "genre.shooter": "Bunduki", "genre.basketball": "Mpira wa kikapu", "genre.football": "Mpira", "genre.action": "Vitendo",
     "how.title": "Jinsi inavyofanya kazi",
     "how.s1t": "Tengeneza oda yako", "how.s1d": "Chagua kifurushi, ratiba na eneo lako kwenye ukurasa huu.",
     "how.s2t": "Tunathibitisha dakika 30", "how.s2d": "Tunakupigia au kukutumia WhatsApp kuthibitisha tarehe na upatikanaji.",
-    "how.s3t": "Lipa kwa njia yako", "how.s3d": "M-Pesa baada ya kuthibitisha, au pesa taslimu / M-Pesa kwa rider unapopokea. Bila amana.",
+    "how.s3t": "Lipa kwa njia yako", "how.s3d": "Lipa sasa, au taslimu unapopokea kwa rider. Bila amana.",
     "how.s4t": "Tunapeleka ndani ya saa 1–2", "how.s4d": "Tunaweka kila kitu mlango wako popote Dar es Salaam; tunachukua ukimaliza.",
     "del.title": "Maeneo ya usafirishaji na ada",
-    "del.sub": "Dar es Salaam pekee — usafirishaji na uchukuzi ndani ya saa 1–2. Ada inajumuisha kwenda na kurudi; oda za Starter za siku 2+ na Kifurushi cha Wikendi vina usafirishaji bure.",
+    "del.sub": "Dar es Salaam pekee — usafirishaji na uchukuzi ndani ya saa 1–2. Ada inajumuisha kwenda na kurudi; Kifurushi cha Wikendi pekee kina usafirishaji bure.",
     "del.th1": "Eneo", "del.th2": "Ada",
     "del.goba": "Goba / Kimara / Ubungo", "del.sinza": "Sinza / Mwenge / Makumbusho / Kijitonyama",
     "del.mbezi": "Mbezi Beach / Kawe / Tegeta", "del.kigamboni": "Kigamboni",
@@ -226,15 +243,16 @@ const I18N = {
     "faq.q2": "Mnapeleka maeneo gani?",
     "faq.a2": "Dar es Salaam nzima, ndani ya saa 1–2. Maeneo yaliyoorodheshwa yana ada fixed za kwenda na kurudi; eneo lako likikosekana tunakubaliana ada na rider tukithibitisha.",
     "faq.q3": "Kifurushi cha Usiku kinafanya kazi vipi?",
-    "faq.a3": "Tunapeleka 8:00 PM na kuchukua 10:00 AM asubuhi — TZS 15,000 kwa usiku, pamoja na vifaa vyote vya Starter: konsoli, vidhibiti 2 na michezo hadi 5.",
+    "faq.a3": "Tunapeleka 9:00 PM na kuchukua 9:00 AM asubuhi — TZS 15,000 kwa usiku, pamoja na konsoli, vidhibiti 2 na michezo mitano iliyowekwa tayari.",
     "faq.q4": "Naweza kulipa unapopokea?",
-    "faq.a4": "Ndiyo — pesa taslimu au M-Pesa moja kwa moja kwa rider konsoli kikifika. Pia unaweza kulipa kwa M-Pesa baada ya kuthibitisha oda.",
+    "faq.a4": "Ndiyo — lipa sasa unapoweka oda, au pesa taslimu moja kwa moja kwa rider konsoli ikifika. Hakuna amana kwa njia yoyote.",
     "faq.q5": "Itakuwaje PS5 au kidhibiti kikiharibika?",
     "faq.a5": "Matumizi ya kawaida si tatizo. Uharibifu halisi hulipwa kwa gharama ya kurekebisha, na maji au wizi hulipwa kwa thamani ya kubadilisha — ndiyo maana tunahifadhi kitambulisho na mwasiliani wa dharura.",
     "faq.q6": "Naweza kuongeza muda wa kukodisha?",
     "faq.a6": "Ndiyo — tutumie WhatsApp kabla muda haujaisha na ulipe siku za ziada. Mapunguzo ya siku nyingi yanaendelea kutumika.",
     "footer.about": "Kodisha konsoli za PS5 Dar es Salaam, Tanzania — burudani ya kizazi kipya mlango wako.",
     "footer.links": "Viungo vya haraka", "footer.hub": "Tutafute",
+    "footer.rules": "Kanuni za kukodisha",
     "footer.loc": "Mbezi Luis, Dar es Salaam, Tanzania",
     "footer.hours": "Saa za kuchukua: 08:00 – 23:00",
     "footer.copy": "© 2026 Prime Games. Haki zote zimehifadhiwa. Dar es Salaam, Tanzania.",
@@ -246,7 +264,7 @@ const I18N = {
     "dyn.sDiscount": "Punguzo", "dyn.sDelivery": "Usafirishaji", "dyn.sTotal": "Jumla",
     "dyn.sName": "Jina", "dyn.sPhone": "Simu", "dyn.sAddress": "Anwani", "dyn.sId": "Kitambulisho",
     "dyn.sEc": "Mwasiliani wa dharura", "dyn.sPay": "Malipo",
-    "dyn.payMpesa": "M-Pesa baada ya kuthibitisha", "dyn.payCod": "Lipa unapopokea",
+    "dyn.payNow": "Lipa sasa", "dyn.payCod": "Lipa unapopokea",
     "dyn.free": "Bure", "dyn.tbd": "Kukubaliana na rider",
     "dyn.waText": (s) => `Habari Prime Games! Ningependa kukodisha PS5:\n\n${s}\n\nTafadhali thibitisheni upatikanaji.`,
     "doc.title": "Prime Games — Kodisha PS5 Dar es Salaam",
@@ -260,11 +278,23 @@ const t = (key) => I18N[lang][key] ?? I18N.en[key] ?? key;
 
 const fmtTZS = (n) => `TZS ${new Intl.NumberFormat("en-US").format(Math.round(n))}`;
 
+const MAX_DAYS = 4;
+const NIGHT_START = "21:00";
+
 function starterDiscount(days) {
-  if (days >= 5) return 10000;
-  if (days === 4) return 7000;
+  if (days >= 4) return 7000;
   if (days === 3) return 5000;
   return 0;
+}
+
+function isFriday(iso) {
+  return new Date(`${iso}T00:00:00Z`).getUTCDay() === 5;
+}
+
+function nextFriday(fromIso) {
+  const d = new Date(`${fromIso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + ((5 - d.getUTCDay() + 7) % 7));
+  return d.toISOString().slice(0, 10);
 }
 
 function currentBooking() {
@@ -272,7 +302,7 @@ function currentBooking() {
   if (!checkedPkg) return null;
   const pkgKey = checkedPkg.value;
   const pkg = PACKAGES[pkgKey];
-  const days = Math.min(30, Math.max(1, parseInt($("#daysInput").value, 10) || 1));
+  const days = Math.min(MAX_DAYS, Math.max(1, parseInt($("#daysInput").value, 10) || 1));
   const zoneKey = $("#zoneSelect").value;
   const zone = ZONES[zoneKey];
 
@@ -280,7 +310,6 @@ function currentBooking() {
   if (pkgKey === "starter") {
     base = pkg.rate * days;
     discount = starterDiscount(days);
-    freeDelivery = days >= 2;
     durationText = t("dyn.days")(days);
   } else if (pkgKey === "weekend") {
     base = pkg.rate;
@@ -336,6 +365,17 @@ function applyPackageUi() {
   $("#weekendNote").hidden = pkgKey !== "weekend";
   $("#nightNote").hidden = pkgKey !== "night";
   $("#daysLabel").textContent = pkgKey === "night" ? t("book.customNights") : t("book.customDays");
+  const timeInput = $("#timeInput");
+  if (pkgKey === "night") {
+    timeInput.value = NIGHT_START;
+    timeInput.readOnly = true;
+  } else {
+    timeInput.readOnly = false;
+  }
+  const dateInput = $("#dateInput");
+  if (pkgKey === "weekend" && dateInput.value && !isFriday(dateInput.value)) {
+    dateInput.value = nextFriday(dateInput.value);
+  }
   renderSummary();
 }
 
@@ -354,9 +394,14 @@ function applyLanguage() {
   });
   const idErr = $("#idError");
   if (!idErr.hidden) idErr.textContent = $("#idTypeSelect").value === "nida" ? t("book.nidaErr") : t("book.idErr");
+  const schedErr = $("#scheduleError");
+  if (!schedErr.hidden) {
+    const pkg = document.querySelector('input[name="pkg"]:checked');
+    schedErr.textContent = pkg && pkg.value === "weekend" ? t("book.weekendFriErr") : t("book.scheduleErr");
+  }
   $("#langToggle").setAttribute("aria-label", lang === "sw" ? "Badili hadi Kiingereza" : "Switch to Swahili");
   applyPackageUi();
-  if (!$("#confirmPanel").hidden && lastBooking) renderConfirmation(lastBooking);
+  if (lastBooking) renderConfirmation(lastBooking);
 }
 
 function normalizePhone(raw) {
@@ -384,7 +429,7 @@ function buildSummaryText(b) {
     [t("dyn.sAddress"), b.address],
     [t("dyn.sId"), `${idLabel} · ${b.idNumber}`],
     [t("dyn.sEc"), `${b.ecName} · ${b.ecPhoneDisplay}`],
-    [t("dyn.sPay"), b.pay === "cod" ? t("dyn.payCod") : t("dyn.payMpesa")],
+    [t("dyn.sPay"), b.pay === "cod" ? t("dyn.payCod") : t("dyn.payNow")],
   );
   return lines.map(([k, v]) => `${k}: ${v}`).join("\n");
 }
@@ -392,8 +437,18 @@ function buildSummaryText(b) {
 function renderConfirmation(b) {
   const text = buildSummaryText(b);
   $("#confirmSummary").textContent = `${t("dyn.summaryHead")}\n${"─".repeat(34)}\n${text}`;
-  $("#confPayMpesa").hidden = b.pay !== "mpesa";
+  $("#confPayNow").hidden = b.pay !== "now";
   $("#confPayCod").hidden = b.pay !== "cod";
+  const showPay = Boolean(b.sent && b.pay === "now");
+  $("#sumPay").hidden = !showPay;
+  if (showPay) {
+    const btn = $("#payCompleteBtn");
+    btn.hidden = Boolean(b.paid);
+    btn.disabled = false;
+    btn.textContent = t("pay.complete");
+    $("#payDone").hidden = !b.paid;
+    $("#payErr").hidden = true;
+  }
   $("#whatsappLink").href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(t("dyn.waText")(text))}`;
   $("#confTitle").textContent = b.sent ? t("conf.sentTitle") : t("conf.failedTitle");
   $("#confSub").textContent = b.sent ? t("conf.sentSub") : t("conf.failedSub");
@@ -468,8 +523,9 @@ function initHeroSlideshow() {
 
 document.addEventListener("DOMContentLoaded", () => {
   const today = new Date().toISOString().slice(0, 10);
-  $("#dateInput").min = today;
-  $("#dateInput").value = today;
+  const dateInput = $("#dateInput");
+  dateInput.min = today;
+  dateInput.value = today;
   initHeroSlideshow();
 
   $("#langToggle").addEventListener("click", () => {
@@ -505,7 +561,12 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
   $("#zoneSelect").addEventListener("change", renderSummary);
-  $("#dateInput").addEventListener("change", renderSummary);
+  $("#dateInput").addEventListener("change", () => {
+    const pkg = document.querySelector('input[name="pkg"]:checked');
+    const v = $("#dateInput").value;
+    if (pkg && pkg.value === "weekend" && v && !isFriday(v)) $("#dateInput").value = nextFriday(v);
+    renderSummary();
+  });
   $("#timeInput").addEventListener("change", renderSummary);
 
   $("#bookingForm").addEventListener("submit", async (e) => {
@@ -532,6 +593,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const time = $("#timeInput").value;
     $("#scheduleError").hidden = !!(date && time);
     if (!date || !time) ok = false;
+    if (pkgChecked && pkgChecked.value === "weekend" && date && !isFriday(date)) {
+      $("#scheduleError").textContent = t("book.weekendFriErr");
+      $("#scheduleError").hidden = false;
+      ok = false;
+    }
 
     const address = $("#addressInput").value.trim();
     fail("#addressInput", "#addressError", address.length < 3);
@@ -559,7 +625,7 @@ document.addEventListener("DOMContentLoaded", () => {
       days: base.pkgKey === "weekend" ? 1 : base.days,
       zone: base.zoneKey,
       start_date: date,
-      start_time: time,
+      start_time: base.pkgKey === "night" ? NIGHT_START : time,
       name,
       phone,
       address,
@@ -606,6 +672,31 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#backToForm").addEventListener("click", () => {
     $("#confirmPanel").hidden = true;
     $("#bookingForm").scrollIntoView({ behavior: "smooth" });
+  });
+
+  $("#payCompleteBtn").addEventListener("click", async () => {
+    if (!lastBooking || !lastBooking.sent || lastBooking.paid) return;
+    const btn = $("#payCompleteBtn");
+    btn.disabled = true;
+    btn.textContent = t("pay.processing");
+    $("#payErr").hidden = true;
+    const phone = lastPayload ? lastPayload.phone : normalizePhone(lastBooking.phoneDisplay);
+    try {
+      const res = await fetch(`${window.PG_API_BASE || "/functions/v1/app"}?action=booking_payment_complete`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ref: lastBooking.ref, phone }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.ok !== true) throw new Error("failed");
+      lastBooking = { ...lastBooking, paid: true };
+      renderConfirmation(lastBooking);
+    } catch {
+      btn.disabled = false;
+      btn.textContent = t("pay.complete");
+      $("#payErr").hidden = false;
+    }
   });
 
   applyLanguage();

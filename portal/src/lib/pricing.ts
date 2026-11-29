@@ -11,9 +11,12 @@ export const ZONES: Record<string, { label: string; fee: number | null }> = {
   other: { label: "Other area (not listed)", fee: null },
 };
 
+export const MAX_RENTAL_DAYS = 4;
+export const NIGHT_START = "21:00";
+export const NIGHT_END = "09:00";
+
 export function starterDiscount(days: number): number {
-  if (days >= 5) return 10000;
-  if (days === 4) return 7000;
+  if (days >= 4) return 7000;
   if (days === 3) return 5000;
   return 0;
 }
@@ -33,7 +36,6 @@ export function priceBooking(pkg: PackageKey, days: number, zoneKey: string): Pr
   if (pkg === "starter") {
     base = RATES.starter * days;
     discount = starterDiscount(days);
-    freeDelivery = days >= 2;
   } else if (pkg === "weekend") {
     base = RATES.weekend;
     freeDelivery = true;
@@ -49,30 +51,27 @@ export const PACKAGE_META: Record<PackageKey, { name: string; per: string; blurb
   starter: {
     name: "Starter Package",
     per: "/ day",
-    blurb: "Flexible day rentals with multi-day discounts.",
-    features: ["1 PS5 console + 2 DualSense controllers", "5 popular games pre-installed", "3+ days: money off · 2+ days: free delivery"],
+    blurb: "Flexible day rentals, up to four days at a time.",
+    features: ["1 PS5 console + 2 DualSense controllers", "Five pre-installed games", "3 days: TSh 5,000 off · 4 days: TSh 7,000 off"],
   },
   weekend: {
     name: "Weekend Package",
     per: "/ weekend",
     blurb: "Friday to Sunday at a fixed price, delivered free.",
-    features: ["1 PS5 console + 2 DualSense controllers", "Up to 5 games of your choice", "Free delivery and pickup"],
+    features: ["1 PS5 console + 2 DualSense controllers", "Five pre-installed games", "Free delivery and pickup"],
   },
   night: {
     name: "Night Package",
     per: "/ night",
-    blurb: "Overnight sessions, delivered at 8:00 PM.",
-    features: ["1 PS5 console + 2 DualSense controllers", "Up to 5 games of your choice", "8:00 PM to 10:00 AM overnight"],
+    blurb: "Overnight sessions, delivered at 9:00 PM.",
+    features: ["1 PS5 console + 2 DualSense controllers", "Five pre-installed games", "9:00 PM to 9:00 AM overnight"],
   },
 };
 
-export const GAME_LIBRARY = [
-  { id: "fc27", title: "EA SPORTS FC 27", tag: "Hot release", cover: "/assets/games/ea-fc-27.jpg" },
-  { id: "mw3", title: "Call of Duty: Modern Warfare III", tag: "Shooter", cover: "/assets/games/cod-mw3.jpg" },
-  { id: "gta6", title: "GTA 6", tag: "Fan favourite", cover: "/assets/games/gta-6.jpg" },
-  { id: "nba2k27", title: "NBA 2K27", tag: "Basketball", cover: "/assets/games/nba-2k27.jpg" },
-  { id: "spiderman2", title: "Spider-Man 2", tag: "Action", cover: null },
-  { id: "gow", title: "God of War Ragnarök", tag: "Recommended", cover: null },
+export const PREINSTALLED_GAMES = [
+  "EA SPORTS FC 27",
+  "Call of Duty: Modern Warfare III",
+  "GTA 6",
+  "NBA 2K27",
+  "Spider-Man 2",
 ];
-
-export const STARTER_PRESET = ["fc27", "mw3", "gta6", "nba2k27", "spiderman2"];

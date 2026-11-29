@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { GamepadMark } from "../components/ui";
+import { BrandLogo } from "../components/ui";
 
 function Brand() {
   return (
-    <div className="brand"><span className="mark"><GamepadMark /></span><span><strong style={{ fontFamily: "var(--font-display)" }}>PRIME GAMES</strong></span></div>
+    <div className="brand"><BrandLogo h={20} /><span><strong style={{ fontFamily: "var(--font-display)" }}>PRIME GAMES</strong></span></div>
   );
 }
 
@@ -193,7 +193,7 @@ export function Register() {
           <label className="field"><span>Email address</span>
             <input type="email" required autoComplete="email" value={form.email} onChange={set("email")} placeholder="you@example.com" />
           </label>
-          <label className="field"><span>Phone (M-Pesa &amp; WhatsApp)</span>
+          <label className="field"><span>Phone (WhatsApp)</span>
             <input type="tel" required inputMode="tel" autoComplete="tel" value={form.phone} onChange={set("phone")} placeholder="07XX XXX XXX" />
           </label>
           <PasswordField label="Password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} autoComplete="new-password" placeholder="At least 6 characters" minLength={6} />

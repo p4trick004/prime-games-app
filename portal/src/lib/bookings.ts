@@ -17,7 +17,7 @@ export interface Booking {
   id_number: string;
   ec_name: string;
   ec_phone: string;
-  payment_method: "mpesa" | "cod";
+  payment_method: "now" | "cod" | "mpesa";
   rental_amount: number;
   discount: number;
   delivery_fee: number | null;

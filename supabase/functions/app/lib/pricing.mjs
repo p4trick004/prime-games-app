@@ -2,8 +2,7 @@
 import { RATES, ZONE_FEES } from "./core.mjs";
 
 export function starterDiscount(days) {
-  if (days >= 5) return 10000;
-  if (days === 4) return 7000;
+  if (days >= 4) return 7000;
   if (days === 3) return 5000;
   return 0;
 }
@@ -13,7 +12,6 @@ export function priceBooking(packageKey, days, zoneKey) {
   if (packageKey === "starter") {
     base = RATES.starter * days;
     discount = starterDiscount(days);
-    freeDelivery = days >= 2;
   } else if (packageKey === "weekend") {
     base = RATES.weekend;
     freeDelivery = true;

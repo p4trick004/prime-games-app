@@ -25,7 +25,7 @@ export function addDays(iso: string, days: number): string {
 
 export function returnDateTime(startDate: string, startTime: string, days: number, pkg: string): Date {
   const date = addDays(startDate, days);
-  const time = pkg === "night" ? "10:00" : startTime;
+  const time = pkg === "night" ? "09:00" : startTime;
   return new Date(`${date}T${time}:00+03:00`);
 }
 

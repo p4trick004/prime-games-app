@@ -14,7 +14,7 @@ const U3 = "33333333-3333-4333-8333-333333333333"; // link rejected
 
 const ALL_ACTIONS = [
   "my_bookings", "auth_me", "my_rentals", "my_payments",
-  "create_booking", "register_customer", "link_guest", "kyc_submit", "kyc_upload_url", "kyc_register",
+  "create_booking", "booking_payment_complete", "register_customer", "link_guest", "kyc_submit", "kyc_upload_url", "kyc_register",
   "admin_login",
   "admin_bookings", "admin_stats", "admin_customers", "admin_credit_events", "admin_links",
   "admin_rentals", "admin_consoles", "admin_maintenance", "admin_games", "admin_transactions",
@@ -26,7 +26,7 @@ const ALL_ACTIONS = [
   "admin_refund", "admin_incident_create", "admin_incident_update", "admin_kyc_verify",
 ];
 
-test("full lifecycle covers all 43 actions", async () => {
+test("full lifecycle covers all 44 actions", async () => {
   const ctx = setup();
   resetJwksCache();
   const covered = new Set();
@@ -58,9 +58,11 @@ test("full lifecycle covers all 43 actions", async () => {
   const memberCustomerId = reg.customer.id;
   const me = await hit("auth_me", { customer: t1 });
   assert.equal(me.customer.id, memberCustomerId);
-  await post("create_booking", guestBookingBody({ phone: "0700000001", name: "Member One" }), { customer: t1 });
+  const memberBooking = await post("create_booking", guestBookingBody({ phone: "0700000001", name: "Member One" }), { customer: t1 });
   const mine = await hit("my_bookings", { customer: t1 });
   assert.equal(mine.items.length, 1);
+  const paid = await hit("booking_payment_complete", { method: "POST", body: { ref: memberBooking.booking.ref, phone: "0700000001" } });
+  assert.equal(paid.booking.payment_status, "paid");
 
   // --- verified guest linking: U2 approved, U3 rejected ---
   await seed(ctx, "profiles", { id: U2, full_name: "Member Two", phone: "0700000002", email: "two@test", tier: "standard" });
@@ -174,7 +176,7 @@ test("full lifecycle covers all 43 actions", async () => {
   assert.equal(stats.stats.total_bookings, 3);
 
   assert.deepEqual([...covered].sort(), [...ALL_ACTIONS].sort(), "every router action must be exercised");
-  assert.equal(covered.size, 43);
+  assert.equal(covered.size, 44);
 });
 
 test("create_booking rejects invalid input", async () => {

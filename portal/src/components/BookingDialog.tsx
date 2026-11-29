@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "../lib/auth";
+import { useCustomer } from "../lib/customer";
 import { api } from "../lib/api";
 import {
-  RATES, ZONES, PACKAGE_META, GAME_LIBRARY, STARTER_PRESET,
+  RATES, ZONES, PACKAGE_META, PREINSTALLED_GAMES, MAX_RENTAL_DAYS, NIGHT_START,
   priceBooking, type PackageKey,
 } from "../lib/pricing";
-import { BOOKING_STEPS, canAdvance, isDraftDirty } from "../lib/bookingFlow";
+import { BOOKING_STEPS, canAdvance, isDraftDirty, isFridayDate, nextFriday } from "../lib/bookingFlow";
 import { fmtTZS, fmtDate, fmtTime, addDays, eatToday } from "../lib/format";
 import { NIDA_ERROR, isValidNida, normalizeNida } from "../lib/nida";
+import { RENTAL_RULES } from "../lib/rules";
 import { Badge, GamepadMark, Ic } from "./ui";
 
 const PHONE_RE = /^(\+?255|0)[67]\d{8}$/;
 const cleanPhone = (v: string) => v.replace(/[\s\-()]/g, "");
-const DAY_CHIPS = [1, 2, 3, 4, 5, 7];
+const DAY_CHIPS = [1, 2, 3, 4];
 
 function PlanStep({ pkg, setPkg }: { pkg: PackageKey | null; setPkg: (p: PackageKey) => void }) {
   return (
@@ -41,51 +43,11 @@ function PlanStep({ pkg, setPkg }: { pkg: PackageKey | null; setPkg: (p: Package
   );
 }
 
-function GamesStep({ pkg, games, toggle }: { pkg: PackageKey; games: string[]; toggle: (id: string) => void }) {
-  if (pkg === "starter") {
-    const preset = GAME_LIBRARY.filter((g) => STARTER_PRESET.includes(g.id));
-    return (
-      <>
-        <p className="bd-note">The Starter Package comes with 5 popular games pre-installed — no selection needed.</p>
-        <div className="game-grid">
-          {preset.map((g) => (
-            <div className="game-card selected" key={g.id}>
-              {g.cover
-                ? <img className="cover" src={g.cover} alt="" loading="lazy" />
-                : <span className="cover missing"><Ic name="gamepad" /></span>}
-              <span><strong>{g.title}</strong><em>INCLUDED</em></span>
-            </div>
-          ))}
-        </div>
-      </>
-    );
-  }
-  return (
-    <>
-      <p className="bd-note">
-        Pick up to 5 games — <span className="mono cyan">{games.length}/5</span> selected. We install them before delivery.
-      </p>
-      <div className="game-grid">
-        {GAME_LIBRARY.map((g) => {
-          const on = games.includes(g.id);
-          return (
-            <button type="button" key={g.id} className={`game-card${on ? " selected" : ""}`} onClick={() => toggle(g.id)} aria-pressed={on}>
-              {g.cover
-                ? <img className="cover" src={g.cover} alt="" loading="lazy" />
-                : <span className="cover missing"><Ic name="gamepad" /></span>}
-              <span><strong>{g.title}</strong><em>{g.tag.toUpperCase()}</em></span>
-              <span className="plus">{on ? "✓" : "+"}</span>
-            </button>
-          );
-        })}
-      </div>
-    </>
-  );
-}
-
 interface Success {
   ref: string;
   total: number;
+  paymentMethod: "now" | "cod";
+  merchant: { number: string; name: string } | null;
 }
 
 interface Props {
@@ -95,15 +57,15 @@ interface Props {
 
 export function BookingDialog({ onClose, onBooked }: Props) {
   const { profile, accessToken } = useAuth();
+  const { idDefaults } = useCustomer();
 
   const [step, setStep] = useState(0);
   const [pkg, setPkgState] = useState<PackageKey | null>(null);
-  const [days, setDays] = useState(2);
+  const [days, setDays] = useState(1);
   const [startDate, setStartDate] = useState(eatToday());
   const [startTime, setStartTime] = useState("10:00");
   const [zone, setZone] = useState("goba");
   const [address, setAddress] = useState(profile?.address ?? "");
-  const [games, setGames] = useState<string[]>([]);
 
   const [name, setName] = useState(profile?.full_name ?? "");
   const [phone, setPhone] = useState(profile?.phone ?? "");
@@ -111,37 +73,55 @@ export function BookingDialog({ onClose, onBooked }: Props) {
   const [idNumber, setIdNumber] = useState("");
   const [ecName, setEcName] = useState("");
   const [ecPhone, setEcPhone] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<"mpesa" | "cod">("mpesa");
+  const [paymentMethod, setPaymentMethod] = useState<"now" | "cod">("now");
   const [agreed, setAgreed] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [success, setSuccess] = useState<Success | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [paid, setPaid] = useState(false);
+  const [payBusy, setPayBusy] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
 
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const rulesLinkRef = useRef<HTMLAnchorElement>(null);
   const openerRef = useRef<Element | null>(null);
   const submittingRef = useRef(false);
+  const prefilledRef = useRef(false);
 
   const setPkg = (p: PackageKey) => {
     setPkgState(p);
-    if (p === "weekend") { setDays(1); setStartTime("10:00"); }
-    else if (p === "night") { setDays(1); setStartTime("20:00"); }
+    setError(null);
+    if (p === "weekend") {
+      setDays(1);
+      setStartDate((current) => (current >= eatToday() && isFridayDate(current) ? current : nextFriday(eatToday())));
+      setStartTime("10:00");
+    } else if (p === "night") {
+      setDays((d) => Math.min(d, MAX_RENTAL_DAYS));
+      setStartTime(NIGHT_START);
+    }
   };
 
-  const toggleGame = (id: string) => {
-    setGames((g) => (g.includes(id) ? g.filter((x) => x !== id) : g.length >= 5 ? g : [...g, id]));
-  };
+  // Verified customers get their saved ID filled in instead of retyping it.
+  useEffect(() => {
+    if (prefilledRef.current || !idDefaults || profile?.kyc_status !== "verified") return;
+    prefilledRef.current = true;
+    setIdType(idDefaults.id_type);
+    setIdNumber(idDefaults.id_number);
+  }, [idDefaults, profile?.kyc_status]);
 
   const price = useMemo(() => (pkg ? priceBooking(pkg, days, zone) : null), [pkg, days, zone]);
-  const endDate = pkg ? addDays(startDate, days) : startDate;
+  const endDate = pkg ? addDays(startDate, pkg === "weekend" ? 2 : days) : startDate;
 
   const today = eatToday();
-  const canNext = canAdvance(step, { pkg, startDate, address, gameCount: games.length, today });
-  const draftDirty = isDraftDirty({ pkg, gameCount: games.length, idNumber, ecName, ecPhone });
+  const canNext = canAdvance(step, { pkg, startDate, address, today });
+  const draftDirty = isDraftDirty({ pkg, idNumber, ecName, ecPhone });
 
   // Lock the page behind the dialog: no scroll, and the app subtree (which is
   // outside this portal) is hidden from pointer, keyboard and screen readers.
@@ -183,6 +163,32 @@ export function BookingDialog({ onClose, onBooked }: Props) {
     return () => window.clearTimeout(t);
   }, [copied]);
 
+  // The rules sheet sits above the wizard; the wizard behind it is inert so
+  // keyboard and screen-reader focus cannot wander into the paused form.
+  // Focus returns to the rules link only after inert is lifted.
+  const rulesWasOpen = useRef(false);
+  useEffect(() => {
+    const el = overlayRef.current;
+    if (!el) return;
+    if (rulesOpen) {
+      rulesWasOpen.current = true;
+      el.setAttribute("inert", "");
+      el.setAttribute("aria-hidden", "true");
+      sheetRef.current?.focus({ preventScroll: true });
+    } else {
+      el.removeAttribute("inert");
+      el.removeAttribute("aria-hidden");
+      if (rulesWasOpen.current) {
+        rulesWasOpen.current = false;
+        rulesLinkRef.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [rulesOpen]);
+
+  function closeRules() {
+    setRulesOpen(false);
+  }
+
   function close() {
     if (submittingRef.current) return;
     onClose();
@@ -218,7 +224,8 @@ export function BookingDialog({ onClose, onBooked }: Props) {
   async function submit() {
     if (!pkg || !price || submittingRef.current) return;
     setError(null);
-    if (!PHONE_RE.test(cleanPhone(phone))) { setError("Enter a valid Tanzanian phone number (e.g. 0613138426)."); return; }
+    if (pkg === "weekend" && !isFridayDate(startDate)) { setError("Weekend rentals must start on a Friday."); return; }
+    if (!PHONE_RE.test(cleanPhone(phone))) { setError("Enter a valid Tanzanian phone number (e.g. 0750389393)."); return; }
     if (!PHONE_RE.test(cleanPhone(ecPhone))) { setError("Enter a valid emergency contact phone number."); return; }
     if (idType === "nida" ? !isValidNida(idNumber) : idNumber.trim().length < 4) {
       setError(idType === "nida" ? NIDA_ERROR : "Enter your full ID number — we verify it before delivery.");
@@ -232,30 +239,32 @@ export function BookingDialog({ onClose, onBooked }: Props) {
     setBusy(true);
     try {
       const token = await accessToken();
-      const gameTitles = pkg === "starter"
-        ? STARTER_PRESET.map((id) => GAME_LIBRARY.find((g) => g.id === id)?.title ?? id)
-        : games.map((id) => GAME_LIBRARY.find((g) => g.id === id)?.title ?? id);
-      const res = await api<{ booking: { ref: string; total: number } }>("create_booking", {
+      const res = await api<{ booking: { ref: string; total: number }; pay_to?: { mpesa_number: string; name: string } }>("create_booking", {
         method: "POST",
         token,
         body: {
           package: pkg,
           zone,
-          days,
+          days: pkg === "weekend" ? 1 : days,
           name: name.trim(),
           phone: cleanPhone(phone),
           address: address.trim(),
           start_date: startDate,
-          start_time: startTime,
+          start_time: pkg === "night" ? NIGHT_START : startTime,
           id_type: idType,
           id_number: idType === "nida" ? normalizeNida(idNumber) : idNumber.trim(),
           ec_name: ecName.trim(),
           ec_phone: cleanPhone(ecPhone),
           payment_method: paymentMethod,
-          notes: `Games: ${gameTitles.join("; ")}`.slice(0, 400),
+          notes: `Games: ${PREINSTALLED_GAMES.join("; ")}`.slice(0, 400),
         },
       });
-      setSuccess({ ref: res.booking.ref, total: res.booking.total });
+      setSuccess({
+        ref: res.booking.ref,
+        total: res.booking.total,
+        paymentMethod,
+        merchant: res.pay_to ? { number: res.pay_to.mpesa_number, name: res.pay_to.name } : null,
+      });
       onBooked?.();
     } catch (e) {
       setError(e instanceof Error && e.message === "invalid_input"
@@ -274,6 +283,25 @@ export function BookingDialog({ onClose, onBooked }: Props) {
       setCopied(true);
     } catch {
       setCopied(false);
+    }
+  }
+
+  async function completePayment() {
+    if (!success || payBusy || paid) return;
+    setPayBusy(true);
+    setPayError(null);
+    try {
+      const token = await accessToken();
+      const res = await api<{ booking: { payment_status: string } }>("booking_payment_complete", {
+        method: "POST",
+        token,
+        body: { ref: success.ref, phone: cleanPhone(phone) },
+      });
+      if (res.booking?.payment_status === "paid") setPaid(true);
+    } catch {
+      setPayError("We couldn't record your payment. Try again, or message us on WhatsApp and we'll match it.");
+    } finally {
+      setPayBusy(false);
     }
   }
 
@@ -296,7 +324,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
         </span>
       </div>
       <div className="bd-head-tools">
-        {!success ? <span className="bd-counter" aria-hidden="true">{String(step + 1).padStart(2, "0")}<i>/04</i></span> : null}
+        {!success ? <span className="bd-counter" aria-hidden="true">{String(step + 1).padStart(2, "0")}<i>/03</i></span> : null}
         <button
           type="button"
           className="bd-close"
@@ -311,6 +339,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
   );
 
   return createPortal(
+    <>
     <div
       className="bd-overlay"
       ref={overlayRef}
@@ -351,14 +380,35 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                 Your reference is <span className="mono cyan">{success.ref}</span> — keep it for any questions.
               </p>
               <div className="bd-success-card">
-                <Badge tone="green">PENDING APPROVAL</Badge>
+                <Badge tone={paid ? "gold" : "green"}>{paid ? "PAYMENT RECEIVED" : "PENDING APPROVAL"}</Badge>
                 <p>
                   We've received your booking and will review and confirm it within 30 minutes (8:00–22:00 EAT).
-                  No further action is needed — its status appears on your dashboard and in your complete history.
+                  Your emergency contact has been notified that you listed them.
                 </p>
-                <div className="kv"><dt>Payment</dt><dd>{paymentMethod === "mpesa" ? "M-Pesa" : "Cash on delivery"}</dd></div>
+                <div className="kv"><dt>Payment</dt><dd>{success.paymentMethod === "cod" ? "Cash on delivery" : "Pay now · M-Pesa"}</dd></div>
                 <div className="kv"><dt>Total to pay</dt><dd className="mono gold">{fmtTZS(success.total)}</dd></div>
               </div>
+              {success.paymentMethod === "now" && success.merchant ? (
+                <div className="bd-paynow">
+                  <p className="bd-eyebrow">{paid ? "PAYMENT COMPLETE" : "PAY NOW WITH M-PESA"}</p>
+                  <p className="bd-paynow-inst">
+                    {paid
+                      ? "Thanks — your payment is recorded. We'll match it and confirm your booking shortly."
+                      : "Open M-Pesa → Lipa kwa M-Pesa and pay the total into this merchant till, then tap Payment complete."}
+                  </p>
+                  <dl className="bd-paynow-rows">
+                    <div><dt>Merchant number</dt><dd className="mono">{success.merchant.number}</dd></div>
+                    <div><dt>Registered name</dt><dd>{success.merchant.name}</dd></div>
+                    <div><dt>Amount</dt><dd className="mono gold">{fmtTZS(success.total)}</dd></div>
+                  </dl>
+                  {paid ? null : (
+                    <button className="btn btn-primary btn-block" type="button" onClick={() => void completePayment()} disabled={payBusy}>
+                      {payBusy ? "Recording payment…" : "I've completed payment"}
+                    </button>
+                  )}
+                  {payError ? <p className="field-error" role="alert">{payError}</p> : null}
+                </div>
+              ) : null}
               <div className="bd-success-actions">
                 <button className="btn btn-primary" type="button" onClick={onClose}>Back to dashboard</button>
                 <button className="btn btn-ghost" type="button" onClick={() => void copyRef()}>
@@ -398,45 +448,65 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                       <h3>Schedule</h3>
                       {pkg === "weekend" ? (
                         <p className="bd-note">
-                          The Weekend Package runs Friday → Sunday at a fixed {fmtTZS(RATES.weekend)} with free delivery and pickup.
+                          The Weekend Package runs Friday → Sunday at a fixed {fmtTZS(RATES.weekend)}. Pick a Friday start date.
                         </p>
                       ) : pkg === "night" ? (
-                        <label className="field">
+                        <div className="field">
                           <span>Nights</span>
-                          <input type="number" min={1} max={7} value={days} onChange={(e) => setDays(Math.min(7, Math.max(1, Number(e.target.value) || 1)))} />
-                        </label>
+                          <div className="bd-chips">
+                            {DAY_CHIPS.map((d) => (
+                              <button key={d} type="button" className={`btn btn-sm ${days === d ? "btn-primary" : "btn-ghost"}`} onClick={() => setDays(d)}>
+                                {d} {d === 1 ? "night" : "nights"}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       ) : (
                         <>
                           <div className="field"><span>Days</span>
                             <div className="bd-chips">
                               {DAY_CHIPS.map((d) => (
                                 <button key={d} type="button" className={`btn btn-sm ${days === d ? "btn-primary" : "btn-ghost"}`} onClick={() => setDays(d)}>
-                                  {d} {d === 1 ? "day" : "days"}{d >= 2 && d <= 5 ? ` · −${fmtTZS(d >= 5 ? 10000 : d === 4 ? 7000 : d === 3 ? 5000 : 0)}` : ""}
+                                  {d} {d === 1 ? "day" : "days"}{d >= 3 ? ` · −${fmtTZS(d === 4 ? 7000 : 5000)}` : ""}
                                 </button>
                               ))}
-                              <input
-                                type="number" min={1} max={30} value={days} aria-label="Custom days"
-                                style={{ width: 90 }}
-                                onChange={(e) => setDays(Math.min(30, Math.max(1, Number(e.target.value) || 1)))}
-                              />
                             </div>
                           </div>
-                          <p className="bd-hint">
-                            2+ days: free delivery · 3 days −TSh 5,000 · 4 days −TSh 7,000 · 5+ days −TSh 10,000
-                          </p>
+                          <p className="bd-hint">Maximum 4 days per rental · 3 days −TSh 5,000 · 4 days −TSh 7,000</p>
                         </>
                       )}
                       <div className="field-row">
                         <label className="field">
                           <span>{pkg === "night" ? "Start night" : "Start date"}</span>
-                          <input type="date" min={today} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                          <input
+                            type="date"
+                            min={today}
+                            value={startDate}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setStartDate(!v ? v : pkg === "weekend" ? nextFriday(v) : v);
+                            }}
+                          />
                         </label>
-                        <label className="field">
-                          <span>{pkg === "night" ? "Delivery time" : "Preferred time"}</span>
-                          <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-                          {pkg === "night" ? <em className="bd-hint">Night deliveries leave at 8:00 PM; return by 10:00 AM.</em> : null}
-                        </label>
+                        {pkg === "night" ? (
+                          <label className="field">
+                            <span>Time</span>
+                            <input value={`${fmtTime(NIGHT_START)} → 9:00 AM`} readOnly />
+                          </label>
+                        ) : (
+                          <label className="field">
+                            <span>Preferred time</span>
+                            <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+                          </label>
+                        )}
                       </div>
+                      {pkg === "weekend" ? (
+                        <p className="bd-hint">
+                          {fmtDate(startDate)} → {fmtDate(addDays(startDate, 2))} · returns Sunday.
+                        </p>
+                      ) : pkg === "night" ? (
+                        <p className="bd-hint">Every night runs 9:00 PM to 9:00 AM the next morning.</p>
+                      ) : null}
                     </div>
 
                     <div className="bd-panel">
@@ -453,20 +523,18 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                         <span>Street address / landmark</span>
                         <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="e.g. Goba, near Kimara Corner" />
                       </label>
-                      {price?.freeDelivery ? <p className="bd-free">✓ Free delivery applies to this booking.</p> : null}
+                      {price?.freeDelivery ? <p className="bd-free">✓ Free delivery applies to the Weekend Package.</p> : <p className="bd-hint">Delivery is charged once (round trip) for this package.</p>}
                     </div>
                   </div>
                 ) : null}
 
-                {step === 2 && pkg ? <GamesStep pkg={pkg} games={games} toggle={toggleGame} /> : null}
-
-                {step === 3 && pkg && price ? (
+                {step === 2 && pkg && price ? (
                   <div className="bd-two bd-review">
                     <div className="bd-panel">
                       <h3>Your details</h3>
                       <div className="field-row">
                         <label className="field"><span>Full name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
-                        <label className="field"><span>Phone (WhatsApp)</span><input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0613138426" inputMode="tel" /></label>
+                        <label className="field"><span>Phone (WhatsApp)</span><input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0750389393" inputMode="tel" /></label>
                       </div>
                       <div className="field-row">
                         <label className="field">
@@ -479,19 +547,18 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                         </label>
                         <label className="field"><span>ID number</span><input value={idNumber} onChange={(e) => setIdNumber(e.target.value)} /></label>
                       </div>
-                      {profile?.kyc_status === "verified" ? (
-                        <p className="bd-free">
-                          ✓ KYC verified on your account{profile.kyc_id_masked ? ` (${profile.kyc_id_type?.toUpperCase()} •••• ${profile.kyc_id_masked.slice(-4)})` : ""} — we still need the full number for this rental agreement.
-                        </p>
+                      {profile?.kyc_status === "verified" && idNumber ? (
+                        <p className="bd-free">✓ ID auto-filled from your verified account — edit it if it has changed.</p>
                       ) : null}
                       <div className="field-row">
                         <label className="field"><span>Emergency contact</span><input value={ecName} onChange={(e) => setEcName(e.target.value)} /></label>
                         <label className="field"><span>Their phone</span><input value={ecPhone} onChange={(e) => setEcPhone(e.target.value)} inputMode="tel" /></label>
                       </div>
+                      <p className="bd-hint">We message your emergency contact to let them know you listed them.</p>
                       <div className="field">
                         <span>Payment</span>
                         <div className="bd-chips">
-                          <button type="button" className={`btn btn-sm ${paymentMethod === "mpesa" ? "btn-primary" : "btn-ghost"}`} onClick={() => setPaymentMethod("mpesa")}>M-Pesa</button>
+                          <button type="button" className={`btn btn-sm ${paymentMethod === "now" ? "btn-primary" : "btn-ghost"}`} onClick={() => setPaymentMethod("now")}>Pay now</button>
                           <button type="button" className={`btn btn-sm ${paymentMethod === "cod" ? "btn-primary" : "btn-ghost"}`} onClick={() => setPaymentMethod("cod")}>Cash on delivery</button>
                         </div>
                       </div>
@@ -501,8 +568,15 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                       <h3>Review your booking</h3>
                       <dl>
                         <div className="kv"><dt>Package</dt><dd>{PACKAGE_META[pkg].name}</dd></div>
-                        <div className="kv"><dt>Schedule</dt><dd>{fmtDate(startDate)}{pkg === "weekend" ? " → Sun" : days > 1 ? ` → ${fmtDate(endDate)}` : ""} · {fmtTime(startTime)}</dd></div>
-                        <div className="kv"><dt>Games</dt><dd>{pkg === "starter" ? "5 pre-installed" : `${games.length} selected`}</dd></div>
+                        <div className="kv">
+                          <dt>Schedule</dt>
+                          <dd>
+                            {pkg === "weekend"
+                              ? `${fmtDate(startDate)} → ${fmtDate(addDays(startDate, 2))}`
+                              : `${fmtDate(startDate)}${days > 1 ? ` → ${fmtDate(endDate)}` : ""} · ${fmtTime(pkg === "night" ? NIGHT_START : startTime)}`}
+                          </dd>
+                        </div>
+                        <div className="kv"><dt>Games</dt><dd>5 pre-installed</dd></div>
                         <div className="kv"><dt>Rental</dt><dd className="mono">{fmtTZS(price.rental + price.discount)}</dd></div>
                         {price.discount > 0 ? <div className="kv"><dt>Multi-day discount</dt><dd className="mono" style={{ color: "var(--green)" }}>−{fmtTZS(price.discount)}</dd></div> : null}
                         <div className="kv">
@@ -513,12 +587,30 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                       </dl>
                       <ul className="bd-terms">
                         <li>No deposit — we verify your ID instead.</li>
+                        <li>Maximum 4 days per rental; book again for a longer stay.</li>
+                        <li>Weekends run Friday to Sunday; nights run 9:00 PM to 9:00 AM.</li>
                         <li>Late returns are charged an extra day at the daily rate.</li>
                         <li>Damage beyond normal wear is charged at repair/replacement cost.</li>
                       </ul>
                       <label className="check-row">
                         <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-                        <span>I accept the rental rules and confirm my details are correct.</span>
+                        <span>
+                          I accept the{" "}
+                          <a
+                            ref={rulesLinkRef}
+                            href="#/rules?from=booking"
+                            className="link-button"
+                            aria-haspopup="dialog"
+                            onClick={(e) => {
+                              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                              e.preventDefault();
+                              setRulesOpen(true);
+                            }}
+                          >
+                            rental rules &amp; principles
+                          </a>{" "}
+                          and confirm my details are correct.
+                        </span>
                       </label>
                     </div>
                   </div>
@@ -558,7 +650,53 @@ export function BookingDialog({ onClose, onBooked }: Props) {
           </>
         )}
       </div>
-    </div>,
+    </div>
+
+    {rulesOpen ? (
+      <div
+        className="bd-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bd-rules-heading"
+        ref={sheetRef}
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") { e.stopPropagation(); closeRules(); }
+        }}
+      >
+        <div className="bd-sheet-card">
+          <header className="bd-sheet-head">
+            <div className="bd-brand">
+              <span className="bd-mark"><GamepadMark size={19} /></span>
+              <span className="bd-brand-text">
+                <em>PRIME GAMES</em>
+                <strong>Rental rules &amp; principles</strong>
+              </span>
+            </div>
+            <button type="button" className="bd-close" aria-label="Close rules" onClick={closeRules}>
+              <Ic name="close" size={17} />
+            </button>
+          </header>
+          <div className="bd-sheet-body">
+            <p className="bd-sub">
+              These terms apply to every PS5 rental booked with Prime Games in Dar es Salaam. Your booking is waiting exactly where you left it.
+            </p>
+            {RENTAL_RULES.map((r) => (
+              <section key={r.title}>
+                <h3>{r.title}</h3>
+                <p>{r.body}</p>
+              </section>
+            ))}
+          </div>
+          <footer className="bd-sheet-foot">
+            <button className="btn btn-primary btn-block" type="button" onClick={closeRules}>
+              Back to booking
+            </button>
+          </footer>
+        </div>
+      </div>
+    ) : null}
+    </>,
     document.body,
   );
 }

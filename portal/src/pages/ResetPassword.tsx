@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../lib/auth";
-import { GamepadMark } from "../components/ui";
+import { BrandLogo } from "../components/ui";
 
 type Phase = "loading" | "form" | "done" | "invalid";
 
@@ -77,7 +77,7 @@ export function ResetPassword() {
   return (
     <div className="auth-wrap">
       <div className="auth-card">
-        <div className="brand"><span className="mark"><GamepadMark /></span><span><strong style={{ fontFamily: "var(--font-display)" }}>PRIME GAMES</strong></span></div>
+        <div className="brand"><BrandLogo h={20} /><span><strong style={{ fontFamily: "var(--font-display)" }}>PRIME GAMES</strong></span></div>
         {phase === "loading" ? (
           <>
             <h1>Set a new password</h1>

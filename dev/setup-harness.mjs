@@ -42,8 +42,8 @@ for (const [unit_code, model] of MODELS) {
 console.log("consoles: 6 seeded");
 
 const bookingBase = {
-  package: "starter", days: 1, zone: "sinza", start_date: "2026-11-19", start_time: "14:00",
-  id_type: "nida", ec_name: "Guest Contact", ec_phone: "0755999888", payment_method: "mpesa",
+  package: "starter", days: 1, zone: "sinza", start_date: "2026-12-01", start_time: "14:00",
+  id_type: "nida", ec_name: "Guest Contact", ec_phone: "0755999888", payment_method: "now",
 };
 const guest = await call("create_booking", { body: { ...bookingBase, name: "Guest Baraka", phone: "0755123456", address: "Guest Street 9, Sinza (harness)", id_number: "19850202-00002-00002-02" } });
 console.log("guest booking:", guest.reference ?? guest.ref ?? JSON.stringify(guest).slice(0, 120));

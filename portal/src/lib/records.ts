@@ -61,6 +61,7 @@ const PAYMENT_STATUS: Record<PaymentItem["status"], string> = {
 };
 
 const METHOD: Record<string, string> = {
+  now: "Pay now",
   mpesa: "M-Pesa",
   cod: "Cash on delivery",
   cash: "Cash",

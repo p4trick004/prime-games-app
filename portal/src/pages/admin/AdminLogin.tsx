@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAdminAuth } from "../../lib/adminAuth";
-import { GamepadMark } from "../../components/ui";
+import { BrandLogo } from "../../components/ui";
 
 type Mode = "password" | "recovery";
 
@@ -60,7 +60,7 @@ export function AdminLogin() {
     <div className="auth-wrap">
       <form className="auth-card" onSubmit={onSubmit}>
         <div className="brand">
-          <span className="mark"><GamepadMark /></span>
+          <BrandLogo h={20} />
           <span><strong style={{ fontFamily: "var(--font-display)" }}>PRIME GAMES</strong><br />
             <em style={{ font: "700 9px var(--font-mono)", fontStyle: "normal", color: "var(--gold)", letterSpacing: ".22em" }}>OPS CONSOLE</em></span>
         </div>

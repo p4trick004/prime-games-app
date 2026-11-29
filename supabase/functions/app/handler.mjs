@@ -3,16 +3,18 @@
 // supplies a service_role client; the Node harness supplies an in-memory fake.
 // Routes are selected with the `action` query parameter. Never trust browser money.
 import {
-  json, preflight, readJsonBody, str, normalizePhone, eatToday, corsOriginHeaders, rpcFailure,
+  json, preflight, readJsonBody, str, normalizePhone, eatToday, weekdayOf, corsOriginHeaders, rpcFailure,
   RATES, ZONE_FEES, ID_TYPES, PAYMENT_METHODS, STATUSES, PAYMENT_STATUSES,
   CONSOLE_STATUSES, CONSOLE_CONDITIONS, MAINT_STATUSES, MAINT_PRIORITIES,
   GAME_STATUSES, GAME_PLATFORMS, GAME_FORMATS, TXN_METHODS, TXN_KINDS, TXN_STATUSES,
   INCIDENT_KINDS, INCIDENT_SEVERITIES, INCIDENT_STATUSES,
   CUSTOMER_TIERS, CUSTOMER_STATUSES, RENTAL_STATUSES, KYC_DOC_STATUSES,
   UUID_RE, DATE_RE, TIME_RE, ID_NUMBER_RE,
+  BOOKING_MAX_DAYS, WEEKEND_START_WEEKDAY, NIGHT_START_TIME, M_PESA_MERCHANT,
   optStr, optInt, optIso, optEnum, optUuid, collectFields, hasRequired,
 } from "./lib/core.mjs";
 import { priceBooking, makeRef, makeIncidentRef } from "./lib/pricing.mjs";
+import { buildEmergencyContactMessage, sendEmergencyContactSms } from "./lib/notify.mjs";
 import { currentUser, requireAdmin, hmacSign, safeEqual, issueAdminToken } from "./lib/auth.mjs";
 import { verifyTotp, base32Encode, TOTP_DIGITS, TOTP_PERIOD } from "./lib/totp.mjs";
 import { clientKey, throttleStatus, recordFailure, clearThrottle } from "./lib/throttle.mjs";
@@ -56,7 +58,7 @@ const failed = () => json({ error: "database_request_failed" }, 503);
 
 // ============================ CUSTOMER-FACING ============================
 
-async function handleCreateBooking(request, supabase) {
+async function handleCreateBooking(request, supabase, env) {
   const body = await readJsonBody(request);
   if (!body) return bad();
   const packageKey = typeof body.package === "string" && Object.hasOwn(RATES, body.package) ? body.package : null;
@@ -64,7 +66,7 @@ async function handleCreateBooking(request, supabase) {
   const zoneKey = typeof body.zone === "string" && Object.hasOwn(ZONE_FEES, body.zone) ? body.zone : null;
   if (!zoneKey) return bad();
   const days = Number(body.days);
-  if (!Number.isInteger(days) || days < 1 || days > 30) return bad();
+  if (!Number.isInteger(days) || days < 1 || days > BOOKING_MAX_DAYS) return bad();
   if (packageKey === "weekend" && days !== 1) return bad();
 
   const name = str(body.name, 2, 120);
@@ -73,13 +75,16 @@ async function handleCreateBooking(request, supabase) {
   const startDate = typeof body.start_date === "string" && DATE_RE.test(body.start_date)
     && !Number.isNaN(Date.parse(`${body.start_date}T00:00:00Z`))
     && body.start_date >= eatToday() ? body.start_date : null;
-  const startTime = typeof body.start_time === "string" && TIME_RE.test(body.start_time) ? body.start_time : null;
+  const submittedTime = typeof body.start_time === "string" && TIME_RE.test(body.start_time) ? body.start_time : null;
+  // Night rentals always run 21:00 -> 09:00; the server owns the start time.
+  const startTime = packageKey === "night" ? NIGHT_START_TIME : submittedTime;
   const idType = typeof body.id_type === "string" && ID_TYPES.includes(body.id_type) ? body.id_type : null;
   const idNumber = str(body.id_number, 4, 64);
   const ecName = str(body.ec_name, 2, 120);
   const ecPhone = normalizePhone(body.ec_phone);
   const paymentMethod = typeof body.payment_method === "string" && PAYMENT_METHODS.includes(body.payment_method) ? body.payment_method : null;
   if (!name || !phone || !address || !startDate || !startTime || !idType || !idNumber || !ecName || !ecPhone || !paymentMethod) return bad();
+  if (packageKey === "weekend" && weekdayOf(startDate) !== WEEKEND_START_WEEKDAY) return bad();
   if (!ID_NUMBER_RE.test(idNumber)) return bad();
 
   const price = priceBooking(packageKey, days, zoneKey);
@@ -124,11 +129,58 @@ async function handleCreateBooking(request, supabase) {
     }).select("id,ref,rental_amount,discount,delivery_fee,total,status,payment_status").single();
     if (!error && data) {
       await attachBookingGames(supabase, data.id, body.game_ids);
-      return json({ ok: true, booking: data });
+      const message = buildEmergencyContactMessage({
+        customerName: customer.full_name || name,
+        ref: data.ref,
+        startDate,
+        businessPhone: "255 750 389 393",
+      });
+      await sendEmergencyContactSms(env, { to: ecPhone, message });
+      return json({
+        ok: true,
+        booking: data,
+        ...(paymentMethod === "now" ? { pay_to: { mpesa_number: M_PESA_MERCHANT.number, name: M_PESA_MERCHANT.name } } : {}),
+      });
     }
     if (!error || error.code !== "23505") return failed();
   }
   return failed();
+}
+
+const REF_RE = /^PG-[A-Z0-9]{6}$/;
+
+// Customer taps "payment complete" after paying into the merchant till. The
+// caller must own the booking (signed-in customer) or match its phone (guest).
+async function handleBookingPaymentComplete(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body) return bad();
+  const ref = typeof body.ref === "string" && REF_RE.test(body.ref) ? body.ref : null;
+  if (!ref) return bad();
+  const phone = normalizePhone(body.phone);
+  const { data: booking, error } = await supabase.from("bookings").select("*").eq("ref", ref).maybeSingle();
+  if (error) return failed();
+  if (!booking) return json({ error: "not_found" }, 404);
+  if (booking.payment_method !== "now") return json({ error: "not_pay_now" }, 400);
+
+  let allowed = false;
+  const user = await currentUser(request);
+  if (user) {
+    const customer = await getCustomerByAuth(supabase, user.sub);
+    allowed = !!customer && customer.id === booking.customer_id;
+  }
+  if (!allowed) {
+    const { data: customer } = await supabase.from("customers").select("id,phone").eq("id", booking.customer_id).maybeSingle();
+    allowed = !!customer && !!phone && normalizePhone(customer.phone) === phone;
+  }
+  if (!allowed) return json({ error: "not_found" }, 404);
+
+  if (booking.payment_status === "paid") {
+    return json({ ok: true, already_paid: true, booking: { ref, payment_status: "paid" }, pay_to: { mpesa_number: M_PESA_MERCHANT.number, name: M_PESA_MERCHANT.name } });
+  }
+  const { data, error: updateError } = await supabase.from("bookings")
+    .update({ payment_status: "paid" }).eq("id", booking.id).select("ref,payment_status").maybeSingle();
+  if (updateError || !data) return failed();
+  return json({ ok: true, booking: data, pay_to: { mpesa_number: M_PESA_MERCHANT.number, name: M_PESA_MERCHANT.name } });
 }
 
 async function attachBookingGames(supabase, bookingId, gameIds) {
@@ -157,7 +209,14 @@ async function handleAuthMe(request, supabase) {
   const customer = await getCustomerByAuth(supabase, user.sub);
   const profile = await getProfile(supabase, user.sub);
   const { data: links } = await supabase.from("customer_links").select("*").eq("auth_user_id", user.sub).eq("status", "pending");
-  return json({ ok: true, customer, profile, link_pending: (links ?? []).length > 0 });
+  // Returning the last booking's ID lets verified customers skip re-typing it.
+  let idDefaults = null;
+  if (customer) {
+    const { data: last } = await supabase.from("bookings").select("id_type,id_number")
+      .eq("customer_id", customer.id).order("created_at", { ascending: false }).limit(1);
+    if (Array.isArray(last) && last[0]) idDefaults = { id_type: last[0].id_type, id_number: last[0].id_number };
+  }
+  return json({ ok: true, customer, profile, id_defaults: idDefaults, link_pending: (links ?? []).length > 0 });
 }
 
 async function handleRegisterCustomer(request, supabase) {
@@ -1035,6 +1094,7 @@ const CUSTOMER_GET = {
 };
 const CUSTOMER_POST = {
   create_booking: handleCreateBooking,
+  booking_payment_complete: handleBookingPaymentComplete,
   register_customer: handleRegisterCustomer,
   link_guest: handleLinkGuest,
   kyc_submit: handleSubmitKyc,
@@ -1091,7 +1151,7 @@ async function dispatch({ request, supabase, env }) {
     }
     if (Object.hasOwn(CUSTOMER_POST, action)) {
       if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-      return await CUSTOMER_POST[action](request, supabase);
+      return await CUSTOMER_POST[action](request, supabase, env);
     }
     if (action === "admin_login") {
       if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);

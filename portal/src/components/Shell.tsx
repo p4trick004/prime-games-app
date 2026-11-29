@@ -1,7 +1,7 @@
 import { NavLink } from "react-router-dom";
 import type { MouseEvent, ReactNode } from "react";
 import { useAuth } from "../lib/auth";
-import { GamepadMark, Ic } from "./ui";
+import { BrandLogo, Ic } from "./ui";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: "grid", end: true },
@@ -24,7 +24,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="shell">
       <aside className="sidebar">
         <div className="side-brand">
-          <span className="mark"><GamepadMark /></span>
+          <BrandLogo h={18} />
           <span><strong>PRIME GAMES</strong><em>DAR ES SALAAM</em></span>
         </div>
         <nav className="side-nav" aria-label="Portal">
@@ -48,7 +48,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </aside>
 
       <header className="topbar">
-        <span className="brand"><span className="mark"><GamepadMark size={17} /></span><strong>PRIME</strong></span>
+        <span className="brand"><BrandLogo h={12} /><strong>PRIME</strong></span>
         {premium ? <span className="badge gold">GOLD</span> : null}
       </header>
 

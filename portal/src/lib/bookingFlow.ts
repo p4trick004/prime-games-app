@@ -5,19 +5,13 @@ export const BOOKING_STEPS = [
     key: "plan",
     label: "Choose plan",
     title: "Choose your plan",
-    sub: "Every rental includes a PS5 console and two DualSense controllers, delivered to your door.",
+    sub: "Every rental includes a PS5 console, two DualSense controllers and five pre-installed games.",
   },
   {
     key: "schedule",
     label: "Schedule & delivery",
     title: "Schedule & delivery",
-    sub: "Pick when the console arrives and where we should bring it.",
-  },
-  {
-    key: "games",
-    label: "Games",
-    title: "Choose your games",
-    sub: "We install your picks before the rider leaves — no downloads on the day.",
+    sub: "Weekends run Friday to Sunday. Nights run 9:00 PM to 9:00 AM.",
   },
   {
     key: "review",
@@ -27,11 +21,21 @@ export const BOOKING_STEPS = [
   },
 ] as const;
 
+// Weekend rentals may only start on a Friday.
+export function isFridayDate(iso: string): boolean {
+  return new Date(`${iso}T00:00:00Z`).getUTCDay() === 5;
+}
+
+export function nextFriday(fromIso: string): string {
+  const d = new Date(`${fromIso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + ((5 - d.getUTCDay() + 7) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
 export interface StepGate {
   pkg: string | null;
   startDate: string;
   address: string;
-  gameCount: number;
   today: string;
 }
 
@@ -40,10 +44,11 @@ export function canAdvance(step: number, gate: StepGate): boolean {
     case 0:
       return gate.pkg !== null;
     case 1:
-      return !!gate.pkg && gate.startDate >= gate.today && gate.address.trim().length >= 3;
+      return !!gate.pkg
+        && gate.startDate >= gate.today
+        && gate.address.trim().length >= 3
+        && (gate.pkg !== "weekend" || isFridayDate(gate.startDate));
     case 2:
-      return !!gate.pkg && (gate.pkg === "starter" || gate.gameCount > 0);
-    case 3:
       return true;
     default:
       return false;
@@ -52,7 +57,6 @@ export function canAdvance(step: number, gate: StepGate): boolean {
 
 export interface BookingDraft {
   pkg: string | null;
-  gameCount: number;
   idNumber: string;
   ecName: string;
   ecPhone: string;
@@ -63,7 +67,6 @@ export interface BookingDraft {
 export function isDraftDirty(draft: BookingDraft): boolean {
   return (
     draft.pkg !== null ||
-    draft.gameCount > 0 ||
     draft.idNumber.trim().length > 0 ||
     draft.ecName.trim().length > 0 ||
     draft.ecPhone.trim().length > 0

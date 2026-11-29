@@ -13,6 +13,7 @@
     var targets = {
       account: window.PG_PORTAL_BASE,
       admin: onVercel ? "/admin/login" : "/app/index.html#/admin",
+      rules: window.PG_PORTAL_BASE + "#/rules",
     };
     document.querySelectorAll("[data-pg-link]").forEach(function (a) {
       var href = targets[a.getAttribute("data-pg-link")];

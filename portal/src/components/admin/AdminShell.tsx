@@ -5,7 +5,8 @@ import { ADMIN_NAV, MOBILE_TABS } from "../../lib/adminNav";
 import { adminApi } from "../../lib/adminApi";
 import { useAdminAuth } from "../../lib/adminAuth";
 import type { AdminStats, Booking, ConsoleUnit, Game } from "../../lib/adminTypes";
-import { GamepadMark, Ic } from "../ui";
+import { BrandLogo, Ic } from "../ui";
+import { NotificationBell, type Notice } from "../NotificationBell";
 import { ALERT_EVENT } from "./AdminUi";
 import "../../admin.css";
 
@@ -107,7 +108,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [drawer, setDrawer] = useState(false);
-  const [alerts, setAlerts] = useState(0);
+  const [stats, setStats] = useState<AdminStats | null>(null);
 
   const title = useMemo(() => {
     const match = [...ADMIN_NAV].reverse().find((n) =>
@@ -129,7 +130,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
     let alive = true;
     const load = () => {
       adminApi<{ stats: AdminStats }>("admin_stats")
-        .then((r) => { if (alive) setAlerts(r.stats.incidents_open + r.stats.maintenance_open); })
+        .then((r) => { if (alive) setStats(r.stats); })
         .catch(() => { /* badge is best-effort */ });
     };
     load();
@@ -137,12 +138,28 @@ export function AdminShell({ children }: { children: ReactNode }) {
     return () => { alive = false; window.removeEventListener(ALERT_EVENT, load); };
   }, []);
 
+  const notices: Notice[] = [];
+  if (stats) {
+    if (stats.pending > 0) {
+      notices.push({ id: "pending", title: `${stats.pending} booking${stats.pending === 1 ? "" : "s"} to confirm`, sub: "Awaiting confirmation", tone: "gold", to: "/admin/bookings" });
+    }
+    if (stats.unpaid > 0) {
+      notices.push({ id: "unpaid", title: `${stats.unpaid} unpaid booking${stats.unpaid === 1 ? "" : "s"}`, sub: "Commitments not yet settled", tone: "cyan", to: "/admin/payments" });
+    }
+    if (stats.incidents_open > 0) {
+      notices.push({ id: "incidents", title: `${stats.incidents_open} open incident${stats.incidents_open === 1 ? "" : "s"}`, sub: "Damage, loss or late-return claims", tone: "red", to: "/admin/payments" });
+    }
+    if (stats.consoles_maintenance > 0) {
+      notices.push({ id: "maintenance", title: `${stats.consoles_maintenance} unit${stats.consoles_maintenance === 1 ? "" : "s"} in maintenance`, sub: "Awaiting clearance", tone: "gold", to: "/admin/inventory" });
+    }
+  }
+
   return (
     <div className="adm-shell">
       {drawer ? <div className="adm-backdrop" onClick={() => setDrawer(false)} /> : null}
       <aside className={`adm-sidebar${drawer ? " open" : ""}`}>
         <div className="side-brand">
-          <span className="mark"><GamepadMark /></span>
+          <BrandLogo h={18} />
           <span><strong>PRIME GAMES</strong><em>OPS CONSOLE</em></span>
         </div>
         <nav className="side-nav" aria-label="Admin">
@@ -178,16 +195,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <span className="spacer" />
           <GlobalSearch />
           <span className="adm-chip hq"><span className="dot" /> HQ · Oysterbay</span>
-          <button
-            className="adm-icon-btn"
-            type="button"
-            aria-label={`Alerts (${alerts})`}
-            title="Open incidents & maintenance"
-            onClick={() => navigate("/admin/payments")}
-          >
-            <Ic name="bell" size={18} />
-            {alerts > 0 ? <span className="pip">{alerts > 99 ? "99+" : alerts}</span> : null}
-          </button>
+          <NotificationBell items={notices} buttonClass="adm-icon-btn" label="Notifications" />
           <button
             className="adm-icon-btn"
             type="button"

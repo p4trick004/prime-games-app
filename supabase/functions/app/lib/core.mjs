@@ -78,7 +78,15 @@ export function rpcFailure(error, overrides = {}) {
 export const RATES = { starter: 25000, weekend: 50000, night: 15000 };
 export const ZONE_FEES = { goba: 6000, sinza: 8000, mbezi: 8000, kigamboni: 10000, magomeni: 10000, oyster: 10000, other: null };
 export const ID_TYPES = ["nida", "licence", "passport"];
-export const PAYMENT_METHODS = ["mpesa", "cod"];
+export const PAYMENT_METHODS = ["now", "cod"];
+// A customer may rent at most four days; longer stays need a new booking.
+export const BOOKING_MAX_DAYS = 4;
+// Weekend rentals always run Friday -> Sunday; nights are always 21:00 -> 09:00.
+export const WEEKEND_START_WEEKDAY = 5;
+export const NIGHT_START_TIME = "21:00";
+export const NIGHT_END_TIME = "09:00";
+// Merchant till customers pay into when they choose "Pay now" at booking.
+export const M_PESA_MERCHANT = { number: "36980543", name: "PATRICK DAUDI ABICHI" };
 export const STATUSES = ["pending", "confirmed", "delivered", "completed", "cancelled"];
 export const PAYMENT_STATUSES = ["unpaid", "paid"];
 
@@ -124,6 +132,10 @@ export function normalizePhone(raw) {
 
 export function eatToday() {
   return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+export function weekdayOf(dateStr) {
+  return new Date(`${dateStr}T00:00:00Z`).getUTCDay();
 }
 
 // ---- Optional-field collectors (presence / invalid / clear semantics) ----

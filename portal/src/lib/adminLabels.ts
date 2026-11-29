@@ -83,7 +83,7 @@ export const ZONE_LABEL: Record<string, string> = {
   magomeni: "Magomeni", oyster: "Oysterbay", other: "Other",
 };
 export const METHOD_LABEL: Record<string, string> = {
-  mpesa: "M-Pesa", cod: "Cash on delivery", cash: "Cash", bank: "Bank",
+  now: "Pay now", mpesa: "M-Pesa", cod: "Cash on delivery", cash: "Cash", bank: "Bank",
 };
 
 // Timestamp (timestamptz) helpers — distinct from the date-only helpers in format.ts.

@@ -23,21 +23,21 @@ await build({
   platform: "node",
   logLevel: "silent",
 });
-const { BOOKING_STEPS, canAdvance, isDraftDirty } = await import(pathToFileURL(outfile).href);
+const { BOOKING_STEPS, canAdvance, isDraftDirty, isFridayDate, nextFriday } = await import(pathToFileURL(outfile).href);
 
-const today = "2026-11-28";
+const today = "2026-11-28"; // Saturday
+const friday = "2026-12-04";
 const gate = (over = {}) => ({
   pkg: "starter",
   startDate: today,
   address: "Goba, near Kimara Corner",
-  gameCount: 1,
   today,
   ...over,
 });
 
-test("the wizard keeps its four stages", () => {
-  assert.deepEqual(BOOKING_STEPS.map((s) => s.key), ["plan", "schedule", "games", "review"]);
-  assert.equal(BOOKING_STEPS.length, 4);
+test("the wizard keeps its three stages", () => {
+  assert.deepEqual(BOOKING_STEPS.map((s) => s.key), ["plan", "schedule", "review"]);
+  assert.equal(BOOKING_STEPS.length, 3);
 });
 
 test("step 0 needs a package", () => {
@@ -53,27 +53,35 @@ test("step 1 needs a package, a non-past date and an address", () => {
   assert.equal(canAdvance(1, gate({ address: "abc" })), true);
 });
 
-test("step 2 requires games except for the starter package", () => {
-  assert.equal(canAdvance(2, gate({ gameCount: 0 })), true);
-  assert.equal(canAdvance(2, gate({ pkg: "weekend", gameCount: 0 })), false);
-  assert.equal(canAdvance(2, gate({ pkg: "night", gameCount: 2 })), true);
+test("weekend rentals may only start on a Friday", () => {
+  assert.equal(canAdvance(1, gate({ pkg: "weekend", startDate: "2026-11-28" })), false);
+  assert.equal(canAdvance(1, gate({ pkg: "weekend", startDate: "2026-12-01" })), false);
+  assert.equal(canAdvance(1, gate({ pkg: "weekend", startDate: friday })), true);
+  assert.equal(canAdvance(1, gate({ pkg: "night", startDate: "2026-11-28" })), true);
 });
 
-test("step 3 is the review screen and unknown steps are closed", () => {
-  assert.equal(canAdvance(3, gate({ pkg: null })), true);
-  assert.equal(canAdvance(4, gate()), false);
+test("isFridayDate and nextFriday match the weekend rule", () => {
+  assert.equal(isFridayDate(friday), true);
+  assert.equal(isFridayDate("2026-11-28"), false);
+  assert.equal(nextFriday("2026-11-28"), friday);
+  assert.equal(nextFriday(friday), friday);
+  assert.equal(nextFriday("2026-11-30"), friday);
+});
+
+test("step 2 is the review screen and unknown steps are closed", () => {
+  assert.equal(canAdvance(2, gate({ pkg: null })), true);
+  assert.equal(canAdvance(3, gate()), false);
   assert.equal(canAdvance(-1, gate()), false);
 });
 
 test("a pristine first step is not dirty", () => {
-  const clean = { pkg: null, gameCount: 0, idNumber: "", ecName: "", ecPhone: "" };
+  const clean = { pkg: null, idNumber: "", ecName: "", ecPhone: "" };
   assert.equal(isDraftDirty(clean), false);
 });
 
 test("any chosen plan or typed detail protects the draft", () => {
-  const clean = { pkg: null, gameCount: 0, idNumber: "", ecName: "", ecPhone: "" };
+  const clean = { pkg: null, idNumber: "", ecName: "", ecPhone: "" };
   assert.equal(isDraftDirty({ ...clean, pkg: "starter" }), true);
-  assert.equal(isDraftDirty({ ...clean, gameCount: 1 }), true);
   assert.equal(isDraftDirty({ ...clean, idNumber: "19900101-00001-00001-01" }), true);
   assert.equal(isDraftDirty({ ...clean, ecName: "Neema" }), true);
   assert.equal(isDraftDirty({ ...clean, ecPhone: "0712345678" }), true);

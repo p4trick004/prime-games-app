@@ -30,7 +30,7 @@ function HandoverModal({ booking, onClose, onDone }: { booking: Booking; onClose
   const consoles = useAsync(() => adminApi<{ items: ConsoleUnit[] }>("admin_consoles", { params: { status: "available" } }).then((r) => r.items), []);
   const [consoleId, setConsoleId] = useState("");
   const [condition, setCondition] = useState<(typeof CONDITIONS)[number]>("excellent");
-  const defaultReturn = returnDateTime(booking.start_date, booking.start_time, booking.package_key === "weekend" ? 3 : booking.days, booking.package_key);
+  const defaultReturn = returnDateTime(booking.start_date, booking.start_time, booking.package_key === "weekend" ? 2 : booking.days, booking.package_key);
   const [returnAt, setReturnAt] = useState(defaultReturn.toISOString().slice(0, 16));
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);

@@ -15,14 +15,21 @@ export interface CustomerRow {
   created_at: string;
 }
 
+export interface IdDefaults {
+  id_type: string;
+  id_number: string;
+}
+
 interface AuthMe {
   ok: boolean;
   customer: CustomerRow | null;
   link_pending: boolean;
+  id_defaults?: IdDefaults | null;
 }
 
 interface CustomerCtx {
   customer: CustomerRow | null;
+  idDefaults: IdDefaults | null;
   linkPending: boolean;
   loading: boolean;
   error: string | null;
@@ -37,6 +44,7 @@ const Ctx = createContext<CustomerCtx | null>(null);
 export function CustomerProvider({ children }: { children: ReactNode }) {
   const { session, accessToken } = useAuth();
   const [customer, setCustomer] = useState<CustomerRow | null>(null);
+  const [idDefaults, setIdDefaults] = useState<IdDefaults | null>(null);
   const [linkPending, setLinkPending] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +52,7 @@ export function CustomerProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     if (!session) {
       setCustomer(null);
+      setIdDefaults(null);
       setLinkPending(false);
       setError(null);
       return;
@@ -59,6 +68,7 @@ export function CustomerProvider({ children }: { children: ReactNode }) {
         else me = { ok: true, customer: null, link_pending: reg.link_pending };
       }
       setCustomer(me.customer);
+      setIdDefaults(me.id_defaults ?? null);
       setLinkPending(me.link_pending);
     } catch (e) {
       setError(e instanceof Error ? e.message : "request_failed");
@@ -71,7 +81,7 @@ export function CustomerProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
-  const value = useMemo(() => ({ customer, linkPending, loading, error, refresh }), [customer, linkPending, loading, error, refresh]);
+  const value = useMemo(() => ({ customer, idDefaults, linkPending, loading, error, refresh }), [customer, idDefaults, linkPending, loading, error, refresh]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

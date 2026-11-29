@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Prime Games — PS5 Rentals in Dar es Salaam</title>
-  <meta name="description" content="Rent a PS5 in Dar es Salaam. Starter, Weekend and Night packages, 1–2 hour delivery, M-Pesa or pay on delivery, no deposit — just a valid ID." />
+  <meta name="description" content="Rent a PS5 in Dar es Salaam. Starter, Weekend and Night packages, 1–2 hour delivery, pay now or cash on delivery, no deposit — just a valid ID." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -25,7 +25,7 @@
         <a href="#faq" data-i18n="nav.faq">FAQ</a>
       </nav>
       <div class="header-actions">
-        <a href="/app/index.html" data-pg-link="account" class="btn btn-ghost btn-sm" data-i18n="nav.account">My account</a>
+        <a href="/app/index.html" data-pg-link="account" class="btn btn-ghost btn-sm acct-link"><svg class="acct-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 19.5a7.5 7.5 0 0 1 15 0"/></svg><span class="acct-label" data-i18n="nav.account">My account</span></a>
         <button id="langToggle" class="lang-toggle" type="button" aria-label="Switch language">
           <span class="lang-opt" data-lang="en">EN</span><span class="lang-sep">/</span><span class="lang-opt" data-lang="sw">SW</span>
         </button>
@@ -48,7 +48,7 @@
         <div class="hero-copy">
           <p class="hero-badge" data-i18n="hero.badge">PlayStation 5 rentals · Dar es Salaam</p>
           <h1 data-i18n="hero.title">Rent a PS5. At your door in 1–2 hours.</h1>
-          <p class="hero-sub" data-i18n="hero.sub">Day, weekend or overnight rentals anywhere in Dar es Salaam. Pay with M-Pesa or on delivery — no deposit, just a valid ID and an emergency contact.</p>
+          <p class="hero-sub" data-i18n="hero.sub">Day, weekend or overnight rentals anywhere in Dar es Salaam. Pay now or cash on delivery — no deposit, just a valid ID and an emergency contact.</p>
           <div class="hero-ctas">
             <a href="#book" class="btn btn-primary" data-i18n="hero.cta1">Choose a package</a>
             <a href="#how" class="btn btn-ghost" data-i18n="hero.cta2">How it works</a>
@@ -69,7 +69,7 @@
         <div class="section-head">
           <p class="section-pill" data-i18n="packages.pill">Rental plans</p>
           <h2 class="section-title" data-i18n="packages.title">Rental packages</h2>
-          <p class="section-sub" data-i18n="packages.sub">Every package includes 1 PS5 console and 2 DualSense controllers, pre-installed and set up at your door. Weekend and Night rentals include up to 5 games of your choice; the Starter arrives with 5 popular titles pre-loaded.</p>
+          <p class="section-sub" data-i18n="packages.sub">Every package includes 1 PS5 console and 2 DualSense controllers, with five pre-installed games, set up at your door. You can rent for up to four days at a time.</p>
         </div>
         <div class="pkg-grid">
           <article class="pkg-card" data-pkg="starter">
@@ -79,8 +79,8 @@
             <ul class="pkg-feats">
               <li data-i18n="pkg1.f1">1 PS5 console</li>
               <li data-i18n="pkg1.f2">2 DualSense controllers</li>
-              <li data-i18n="pkg1.f3">5 popular games pre-installed</li>
-              <li data-i18n="pkg1.f4">Multi-day discounts with free delivery</li>
+              <li data-i18n="pkg1.f3">Five pre-installed games</li>
+              <li data-i18n="pkg1.f4">Multi-day discounts</li>
             </ul>
             <button class="btn btn-outline pkg-select" type="button" data-select="starter" data-i18n="pkg.select">Rent this</button>
           </article>
@@ -91,7 +91,7 @@
             <p class="pkg-price"><span class="amount">TZS 50,000</span><span class="per" data-i18n="pkg.perWeekend">/ weekend</span></p>
             <ul class="pkg-feats">
               <li data-i18n="pkg2.f1">1 PS5 console + 2 DualSense controllers</li>
-              <li data-i18n="pkg2.f2">Up to 5 games of your choice</li>
+              <li data-i18n="pkg2.f2">Five pre-installed games</li>
               <li data-i18n="pkg2.f3">Free delivery and pickup</li>
               <li data-i18n="pkg2.f4">Ideal for family weekends</li>
             </ul>
@@ -99,12 +99,12 @@
           </article>
           <article class="pkg-card" data-pkg="night">
             <h3 data-i18n="pkg3.name">Night Package</h3>
-            <p class="pkg-desc" data-i18n="pkg3.desc">Overnight sessions, delivered at 8:00 PM.</p>
+            <p class="pkg-desc" data-i18n="pkg3.desc">Overnight sessions, delivered at 9:00 PM.</p>
             <p class="pkg-price"><span class="amount">TZS 15,000</span><span class="per" data-i18n="pkg.perNight">/ night</span></p>
             <ul class="pkg-feats">
               <li data-i18n="pkg3.f1">1 PS5 console + 2 DualSense controllers</li>
-              <li data-i18n="pkg3.f2">Up to 5 games of your choice</li>
-              <li data-i18n="pkg3.f3">8:00 PM to 10:00 AM overnight</li>
+              <li data-i18n="pkg3.f2">Five pre-installed games</li>
+              <li data-i18n="pkg3.f3">9:00 PM to 9:00 AM overnight</li>
               <li data-i18n="pkg3.f4">Perfect for late-night gaming sessions</li>
             </ul>
             <button class="btn btn-outline pkg-select" type="button" data-select="night" data-i18n="pkg.select">Rent this</button>
@@ -139,15 +139,15 @@
                   <button type="button" class="chip" data-days="2" data-i18n="book.d2">2 days</button>
                   <button type="button" class="chip" data-days="3" data-i18n="book.d3">3 days</button>
                   <button type="button" class="chip" data-days="4" data-i18n="book.d4">4 days</button>
-                  <button type="button" class="chip" data-days="5" data-i18n="book.d5">5+ days</button>
                 </div>
                 <label class="field">
                   <span id="daysLabel" data-i18n="book.customDays">Number of days</span>
-                  <input type="number" id="daysInput" name="days" min="1" max="30" value="1" />
+                  <input type="number" id="daysInput" name="days" min="1" max="4" value="1" />
                 </label>
+                <p class="duration-note" data-i18n="book.maxNote">A rental lasts at most four days — book again for a longer stay.</p>
               </div>
               <p id="weekendNote" class="duration-note" hidden data-i18n="book.weekendNote">The Weekend Package covers Friday to Sunday at a fixed TZS 50,000, with free delivery and pickup.</p>
-              <p id="nightNote" class="duration-note" hidden data-i18n="book.nightNote">Each night runs from 8:00 PM to 10:00 AM the next morning, at TZS 15,000 per night.</p>
+              <p id="nightNote" class="duration-note" hidden data-i18n="book.nightNote">Each night runs from 9:00 PM to 9:00 AM the next morning, at TZS 15,000 per night.</p>
               <div class="field-row">
                 <label class="field">
                   <span data-i18n="book.date">Booking date</span>
@@ -191,7 +191,7 @@
                 <small class="field-error" id="nameError" hidden data-i18n="book.nameErr">Please enter your name.</small>
               </label>
               <label class="field">
-                <span data-i18n="book.phone">Phone (M-Pesa &amp; WhatsApp)</span>
+                <span data-i18n="book.phone">Phone (WhatsApp)</span>
                 <input type="tel" id="phoneInput" name="phone" required autocomplete="tel" inputmode="tel" data-i18n-placeholder="book.phonePh" placeholder="07XX XXX XXX or +2557XXXXXXXX" />
                 <small class="field-error" id="phoneError" hidden data-i18n="book.phoneErr">Enter a valid Tanzanian number (e.g. 0712345678).</small>
               </label>
@@ -232,13 +232,13 @@
             <fieldset>
               <legend data-i18n="book.step6">6 · Payment method</legend>
               <div class="radio-cards two" role="radiogroup" aria-label="Payment method">
-                <label class="radio-card"><input type="radio" name="pay" value="mpesa" checked /><span><strong data-i18n="pay.mpesa">M-Pesa after confirmation</strong><em data-i18n="pay.mpesaSub">We send the Lipa number once confirmed</em></span></label>
-                <label class="radio-card"><input type="radio" name="pay" value="cod" /><span><strong data-i18n="pay.cod">Pay on delivery</strong><em data-i18n="pay.codSub">Cash or M-Pesa to the rider</em></span></label>
+                <label class="radio-card"><input type="radio" name="pay" value="now" checked /><span><strong data-i18n="pay.now">Pay now</strong><em data-i18n="pay.nowSub">Pay when you confirm the booking</em></span></label>
+                <label class="radio-card"><input type="radio" name="pay" value="cod" /><span><strong data-i18n="pay.cod">Cash on delivery</strong><em data-i18n="pay.codSub">Pay the rider in cash when the console arrives</em></span></label>
               </div>
             </fieldset>
 
             <button type="submit" class="btn btn-primary btn-lg" data-i18n="book.submit">Confirm booking request</button>
-            <p class="form-note" data-i18n="book.note">No payment now — we confirm availability first, then you pay your way.</p>
+            <p class="form-note" data-i18n="book.note">No deposit — we confirm availability, then you pay now or in cash on delivery.</p>
           </form>
 
           <aside class="summary" aria-live="polite">
@@ -257,6 +257,15 @@
               <p class="sum-sent-head"><span class="sum-sent-check" aria-hidden="true">✓</span><span data-i18n="conf.sentTitle">Booking sent!</span></p>
               <p class="sum-ref"><span data-i18n="conf.refLabel">Booking reference</span><strong id="sumRef"></strong></p>
               <p class="sum-sent-sub" data-i18n="conf.sentSub">Your booking was sent to us automatically — we confirm within 30 minutes (8:00–22:00 EAT).</p>
+              <div class="sum-pay" id="sumPay" hidden>
+                <p class="sum-pay-title" data-i18n="pay.mpesaTitle">Pay now with M-Pesa</p>
+                <p class="sum-pay-inst" data-i18n="pay.instruction">Open M-Pesa → Lipa kwa M-Pesa and pay the total into this merchant till, then tap Payment complete.</p>
+                <p class="sum-pay-line"><span data-i18n="pay.merchantLabel">Merchant number</span><strong class="sum-pay-mono">36980543</strong></p>
+                <p class="sum-pay-line"><span data-i18n="pay.merchantName">Registered name</span><strong>PATRICK DAUDI ABICHI</strong></p>
+                <button type="button" id="payCompleteBtn" class="btn btn-primary sum-pay-btn" data-i18n="pay.complete">I've completed payment</button>
+                <p class="sum-pay-note" id="payDone" hidden data-i18n="pay.done">Payment recorded — we'll match it and confirm your booking within 30 minutes.</p>
+                <p class="sum-pay-err" id="payErr" hidden role="alert" data-i18n="pay.err">We couldn't record your payment. Try again, or message us on WhatsApp and we'll match it.</p>
+              </div>
             </div>
           </aside>
         </div>
@@ -273,8 +282,8 @@
             <h4 data-i18n="conf.stepsTitle">What happens next</h4>
             <ol>
               <li data-i18n="conf.s1">Your booking is received in our system — we review and confirm it within 30 minutes (8:00–22:00 EAT). No further action is needed.</li>
-              <li id="confPayMpesa" data-i18n="conf.s2mpesa">You pay via M-Pesa: dial *150*00#, choose Lipa kwa M-Pesa, and use the business number we send you.</li>
-              <li id="confPayCod" hidden data-i18n="conf.s2cod">You pay on delivery — cash or M-Pesa directly to the rider when the console arrives.</li>
+              <li id="confPayNow" data-i18n="conf.s2now">You chose to pay now — our team confirms your booking and shares the payment details within 30 minutes.</li>
+              <li id="confPayCod" hidden data-i18n="conf.s2cod">You pay on delivery — cash directly to the rider when the console arrives.</li>
               <li data-i18n="conf.s3">We deliver and set up within 1–2 hours anywhere in Dar es Salaam, verify your ID, and pick up when your rental ends.</li>
             </ol>
           </div>
@@ -291,7 +300,7 @@
     <section id="games" class="section">
       <div class="container">
         <h2 class="section-title" data-i18n="games.title">Games included</h2>
-        <p class="section-sub" data-i18n="games.sub">Every rental includes up to 5 games of your choice. Current library highlights — tell us your picks when booking.</p>
+        <p class="section-sub" data-i18n="games.sub">Every rental arrives with five pre-installed games, set up before delivery. Here are a few of the titles you'll find on the console.</p>
         <ul class="games-grid">
           <li>
             <img src="assets/games/cod-mw3.jpg" alt="Call of Duty: Modern Warfare III cover art" loading="lazy" />
@@ -320,7 +329,7 @@
         <ol class="steps-grid">
           <li><span class="step-num" aria-hidden="true">1</span><h3 data-i18n="how.s1t">Build your rental</h3><p data-i18n="how.s1d">Choose a package, schedule and your area on this page.</p></li>
           <li><span class="step-num" aria-hidden="true">2</span><h3 data-i18n="how.s2t">We confirm in 30 min</h3><p data-i18n="how.s2d">We call or WhatsApp you to lock in dates and availability.</p></li>
-          <li><span class="step-num" aria-hidden="true">3</span><h3 data-i18n="how.s3t">Pay your way</h3><p data-i18n="how.s3d">M-Pesa after confirmation, or cash / M-Pesa to the rider on delivery. No deposit.</p></li>
+          <li><span class="step-num" aria-hidden="true">3</span><h3 data-i18n="how.s3t">Pay your way</h3><p data-i18n="how.s3d">Pay now, or in cash on delivery to the rider. No deposit.</p></li>
           <li><span class="step-num" aria-hidden="true">4</span><h3 data-i18n="how.s4t">We deliver in 1–2 hours</h3><p data-i18n="how.s4d">Set up at your door anywhere in Dar es Salaam; we pick up when you're done.</p></li>
         </ol>
       </div>
@@ -330,7 +339,7 @@
     <section id="delivery" class="section">
       <div class="container">
         <h2 class="section-title" data-i18n="del.title">Delivery areas &amp; fees</h2>
-        <p class="section-sub" data-i18n="del.sub">Dar es Salaam only — delivery and pickup within 1–2 hours. Fees cover the round trip; Starter rentals of 2+ days and the Weekend Package include free delivery.</p>
+        <p class="section-sub" data-i18n="del.sub">Dar es Salaam only — delivery and pickup within 1–2 hours. Fees cover the round trip; the Weekend Package includes free delivery.</p>
         <div class="table-wrap">
           <table class="zones-table">
             <thead>
@@ -365,11 +374,11 @@
           </details>
           <details>
             <summary data-i18n="faq.q3">How does the Night Package work?</summary>
-            <p data-i18n="faq.a3">We deliver at 8:00 PM and collect at 10:00 AM the next morning — TZS 15,000 per night with the full Starter specs: console, 2 controllers and up to 5 games.</p>
+            <p data-i18n="faq.a3">We deliver at 9:00 PM and collect at 9:00 AM the next morning — TZS 15,000 per night with five pre-installed games.</p>
           </details>
           <details>
             <summary data-i18n="faq.q4">Can I pay on delivery?</summary>
-            <p data-i18n="faq.a4">Yes — cash or M-Pesa directly to the rider when the console arrives. You can also pay by M-Pesa after we confirm your booking.</p>
+            <p data-i18n="faq.a4">Yes — pay now when you book, or in cash to the rider when the console arrives. No deposit either way.</p>
           </details>
           <details>
             <summary data-i18n="faq.q5">What if the PS5 or a controller gets damaged?</summary>
@@ -396,6 +405,7 @@
         <a href="#book" data-i18n="nav.book">Book</a>
         <a href="#games" data-i18n="nav.games">Games</a>
         <a href="#faq" data-i18n="nav.faq">FAQ</a>
+        <a href="/app/index.html#/rules" data-pg-link="rules" data-i18n="footer.rules">Rental rules</a>
         <a href="/app/index.html" data-pg-link="account" data-i18n="nav.account">My account</a>
         <a href="/app/index.html#/admin" data-pg-link="admin" data-i18n="nav.admin">Admin</a>
       </nav>
@@ -403,7 +413,7 @@
         <h4 data-i18n="footer.hub">Find us</h4>
         <p data-i18n="footer.loc">Mbezi Luis, Dar es Salaam, Tanzania</p>
         <p data-i18n="footer.hours">Pickup hours: 08:00 – 23:00</p>
-        <p><a href="tel:+255613138426">+255 613 138 426</a></p>
+        <p><a href="tel:+255750389393">+255 750 389 393</a></p>
         <p><a href="https://instagram.com/primegames.tz" target="_blank" rel="noopener">@primegames.tz</a></p>
       </div>
     </div>
@@ -413,7 +423,7 @@
         <a href="https://instagram.com/primegames.tz" target="_blank" rel="noopener" aria-label="Prime Games on Instagram">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="7.2" r="1.1" fill="currentColor" stroke="none"/></svg>
         </a>
-        <a href="https://wa.me/255613138426" target="_blank" rel="noopener" aria-label="Prime Games on WhatsApp">
+        <a href="https://wa.me/255750389393" target="_blank" rel="noopener" aria-label="Prime Games on WhatsApp">
           <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18a8 8 0 0 1-4.1-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8 8 0 1 1 12 20Zm4.4-5.6c-.2-.1-1.4-.7-1.6-.8-.2-.1-.4-.1-.6.1-.2.2-.6.8-.8 1-.1.2-.3.2-.5.1a6.5 6.5 0 0 1-3.2-2.8c-.2-.4 0-.5.1-.6l.4-.5c.1-.1.2-.3.3-.4.1-.2 0-.4 0-.5l-.8-1.9c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.5.1-.7.3-.9.9-1.1 2.2-.3 3.6a12 12 0 0 0 4.6 4.3c1.7.7 2.4.8 3.2.7.5-.1 1.4-.6 1.6-1.2.2-.6.2-1.1.1-1.2 0-.1-.2-.2-.4-.3Z"/></svg>
         </a>
       </div>
