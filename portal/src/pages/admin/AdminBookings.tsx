@@ -6,68 +6,93 @@ import {
   BOOKING_STATUS_TONE, CONDITION_LABEL, fmtDay, fmtStamp, PACKAGE_LABEL,
   PAYMENT_STATUS_TONE, RENTAL_STATUS_LABEL, RENTAL_STATUS_TONE, titleCase, ZONE_LABEL,
 } from "../../lib/adminLabels";
-import { Badge } from "../../components/ui";
+import { Badge, Timer } from "../../components/ui";
 import { Field, Modal, pingAlerts, useAsync, useToast } from "../../components/admin/AdminUi";
-import { fmtTZS, returnDateTime } from "../../lib/format";
+import { fmtTZS, returnDateTime, toDateTimeInput } from "../../lib/format";
 
 const TABS: ("all" | BookingStatus)[] = ["all", "pending", "confirmed", "delivered", "completed", "cancelled"];
 const CONDITIONS = ["excellent", "good", "fair", "poor"] as const;
 const RENTAL_TABS: ("all" | RentalStatus)[] = ["all", "active", "overdue", "returned", "scheduled", "cancelled"];
 
-function handoverError(e: unknown): string {
+function assignError(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.message === "credit_limit_exceeded") return "Credit gate: this customer must settle the balance (Basic/Standard) or is over their premium credit limit. Record payment first.";
+    if (e.message === "booking_not_assignable") return "Only pending or confirmed bookings can be assigned.";
+    if (e.message === "console_not_available") return "That console is not available — pick another unit.";
+    if (e.message === "console_in_maintenance") return "That console has an open repair ticket — pick another unit.";
+    if (e.message === "rental_already_exists") return "This booking already has an active or returned rental.";
+    if (e.message === "invalid_input") return "Check the expected return date — it must be in the future.";
+  }
+  return e instanceof Error ? e.message : "Could not assign the console.";
+}
+
+function activateError(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.message === "credit_limit_exceeded") return "Credit gate: this customer must settle the balance (Basic/Standard) or is over their premium credit limit. Tick \"Payment received\" to record it, or take payment first.";
     if (e.message === "customer_not_active") return "Customer is suspended or blacklisted — handover blocked.";
-    if (e.message === "console_already_rented" || e.message === "console_not_available") return "That console is no longer available — pick another unit.";
-    if (e.message === "booking_not_handoverable") return "Only confirmed bookings can be handed over.";
-    if (e.message === "rental_already_exists") return "This booking already has a rental.";
+    if (e.message === "rental_not_assigned") return "No console is assigned to this booking — confirm it with a unit first.";
+    if (e.message === "booking_not_confirmed") return "Only confirmed bookings can be handed over.";
+    if (e.message === "console_not_available") return "The reserved console is no longer available — reassign a unit.";
+    if (e.message === "console_in_maintenance") return "The reserved console has an open repair ticket — reassign a unit.";
+    if (e.message === "rental_already_exists") return "This booking already has an active rental.";
   }
   return e instanceof Error ? e.message : "Handover failed.";
 }
 
-function HandoverModal({ booking, onClose, onDone }: { booking: Booking; onClose: () => void; onDone: () => void }) {
+function defaultReturnFor(booking: Booking): Date {
+  return returnDateTime(
+    booking.start_date,
+    booking.start_time,
+    booking.package_key === "weekend" ? 2 : booking.days,
+    booking.package_key,
+  );
+}
+
+function AssignModal({ booking, onClose, onDone }: { booking: Booking; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const consoles = useAsync(() => adminApi<{ items: ConsoleUnit[] }>("admin_consoles", { params: { status: "available" } }).then((r) => r.items), []);
-  const [consoleId, setConsoleId] = useState("");
-  const [condition, setCondition] = useState<(typeof CONDITIONS)[number]>("excellent");
-  const defaultReturn = returnDateTime(booking.start_date, booking.start_time, booking.package_key === "weekend" ? 2 : booking.days, booking.package_key);
-  const [returnAt, setReturnAt] = useState(defaultReturn.toISOString().slice(0, 16));
+  const [consoleId, setConsoleId] = useState(booking.console_id ?? "");
+  const [condition, setCondition] = useState<(typeof CONDITIONS)[number]>(booking.rental_condition_out ?? "excellent");
+  const [returnAt, setReturnAt] = useState(() =>
+    toDateTimeInput(booking.rental_expected_return_at ? new Date(booking.rental_expected_return_at) : defaultReturnFor(booking)));
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const editing = booking.status === "confirmed";
 
   async function submit() {
     setBusy(true); setErr(null);
     try {
-      await adminApi("admin_rental_handover", {
+      await adminApi("admin_booking_confirm", {
         method: "POST",
         body: {
           booking_id: booking.id,
           console_id: consoleId,
-          start_at: new Date().toISOString(),
           expected_return_at: new Date(returnAt).toISOString(),
           condition_out: condition,
           notes: notes.trim() || undefined,
         },
       });
-      toast(`${booking.ref} handed over — console rented, booking delivered.`);
+      toast(`${booking.ref} ${editing ? "assignment updated" : "confirmed"} — console reserved.`);
       onDone(); onClose();
     } catch (e) {
-      setErr(handoverError(e));
+      setErr(assignError(e));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal open title={`Hand over — ${booking.ref}`} sub={`${booking.customer_name} · ${PACKAGE_LABEL[booking.package_key] ?? booking.package_key} · ${fmtTZS(booking.total)} (${booking.payment_status})`}
+    <Modal open title={`${editing ? "Change console" : "Confirm & assign"} — ${booking.ref}`}
+      sub={`${booking.customer_name} · ${PACKAGE_LABEL[booking.package_key] ?? booking.package_key} · ${fmtTZS(booking.total)} (${booking.payment_status})`}
       onClose={onClose}
       footer={<>
         <button className="btn btn-ghost" type="button" onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" type="button" onClick={submit} disabled={busy || !consoleId}>{busy ? "Handing over…" : "Confirm handover"}</button>
+        <button className="btn btn-primary" type="button" onClick={submit} disabled={busy || !consoleId}>
+          {busy ? "Saving…" : editing ? "Update assignment" : "Confirm & assign"}
+        </button>
       </>}>
       <p className="hint" style={{ margin: "0 0 10px" }}>
-        The credit gate runs atomically: Basic/Standard must be fully settled; Premium must stay within their credit limit.
+        Confirming reserves the console and sets the rental window. Payment is confirmed and the timer starts at handover.
       </p>
       {consoles.loading ? <div className="spinner" /> : (
         <Field label="Console unit (available only)">
@@ -88,6 +113,67 @@ function HandoverModal({ booking, onClose, onDone }: { booking: Booking; onClose
         </Field>
       </div>
       <Field label="Notes (optional)"><input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Accessories handed over…" /></Field>
+      {err ? <p className="form-error" role="alert">{err}</p> : null}
+    </Modal>
+  );
+}
+
+function ActivateModal({ booking, onClose, onDone }: { booking: Booking; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const paid = booking.payment_status === "paid";
+  const [settle, setSettle] = useState(!paid);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function submit() {
+    setBusy(true); setErr(null);
+    try {
+      await adminApi("admin_rental_activate", {
+        method: "POST",
+        body: { booking_id: booking.id, settle },
+      });
+      toast(`${booking.ref} handed over — timer started${settle ? ", payment recorded" : ""}.`);
+      onDone(); onClose();
+    } catch (e) {
+      setErr(activateError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open title={`Hand over — ${booking.ref}`} sub={`${booking.customer_name} · ${PACKAGE_LABEL[booking.package_key] ?? booking.package_key} · ${fmtTZS(booking.total)}`}
+      onClose={onClose}
+      footer={<>
+        <button className="btn btn-ghost" type="button" onClick={onClose}>Cancel</button>
+        <button className="btn btn-primary" type="button" onClick={submit} disabled={busy}>{busy ? "Activating…" : "Confirm payment & start timer"}</button>
+      </>}>
+      <dl className="kv">
+        <dt>Console</dt>
+        <dd className="mono cyan">{booking.unit_code ?? "—"}</dd>
+        <dt>Due back</dt>
+        <dd className="mono gold">{booking.rental_expected_return_at ? fmtStamp(booking.rental_expected_return_at) : "—"}</dd>
+        <dt>Payment method</dt>
+        <dd>{booking.payment_method === "cod" ? "Cash on delivery" : "M-Pesa (pay now)"}</dd>
+        <dt>Payment status</dt>
+        <dd><Badge tone={PAYMENT_STATUS_TONE[booking.payment_status]}>{titleCase(booking.payment_status)}</Badge></dd>
+      </dl>
+      {!paid ? (
+        <label style={{ display: "flex", gap: 8, alignItems: "flex-start", margin: "12px 0" }}>
+          <input type="checkbox" checked={settle} onChange={(e) => setSettle(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>
+            <strong>Payment received — record {fmtTZS(booking.total)} now.</strong>
+            <span className="hint" style={{ display: "block" }}>
+              Adds a receipt to the ledger and clears the credit gate. Leave unticked only for premium customers paying on credit.
+            </span>
+          </span>
+        </label>
+      ) : (
+        <p className="hint" style={{ margin: "12px 0" }}>Already marked paid — the balance is on the ledger.</p>
+      )}
+      <p className="hint" style={{ margin: 0 }}>
+        Activating sets the rental start to now; the countdown to the expected return is the same timer the customer sees on their dashboard (or on the guest tracking page).
+      </p>
       {err ? <p className="form-error" role="alert">{err}</p> : null}
     </Modal>
   );
@@ -152,7 +238,8 @@ export function AdminBookings() {
   const [rentalTab, setRentalTab] = useState<"all" | RentalStatus>("all");
   const [nonce, setNonce] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
-  const [handoverFor, setHandoverFor] = useState<Booking | null>(null);
+  const [assignFor, setAssignFor] = useState<Booking | null>(null);
+  const [activateFor, setActivateFor] = useState<Booking | null>(null);
   const [returnFor, setReturnFor] = useState<Rental | null>(null);
   const [offset, setOffset] = useState(0);
   const [pages, setPages] = useState<Booking[][]>([]);
@@ -191,7 +278,7 @@ export function AdminBookings() {
     setBusy(b.id);
     try {
       await adminApi("admin_booking_update", { method: "POST", body: { id: b.id, status } });
-      toast(`${b.ref} → ${titleCase(status)}.`);
+      toast(`${b.ref} → ${titleCase(status)}.${status === "cancelled" ? " Reserved console released." : ""}`);
       reload();
     } catch (e) { toast(e instanceof Error ? e.message : "Update failed.", "err"); }
     finally { setBusy(null); }
@@ -227,7 +314,7 @@ export function AdminBookings() {
       <div className="page-head">
         <div>
           <h1>Bookings &amp; Rentals</h1>
-          <p>Confirm orders, hand over consoles through the credit gate, and process returns.</p>
+          <p>Confirm and assign a console, hand over by confirming payment, then follow every timer and process returns.</p>
         </div>
       </div>
 
@@ -247,21 +334,24 @@ export function AdminBookings() {
           <>
             <div className="table-wrap">
               <table className="data">
-                <thead><tr><th>Ref</th><th>Customer</th><th>Package</th><th>Window</th><th>Total</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead>
+                <thead><tr><th>Ref</th><th>Customer</th><th>Package</th><th>Unit</th><th>Window</th><th>Total</th><th>Payment</th><th>Status</th><th>Actions</th></tr></thead>
                 <tbody>
                   {rows.map((b) => (
                     <tr key={b.id}>
                       <td className="mono cyan">{b.ref}</td>
                       <td><strong>{b.customer_name}</strong><div style={{ color: "var(--dim)", fontSize: ".78rem" }}>{ZONE_LABEL[b.zone_key] ?? b.zone_key}</div></td>
                       <td>{PACKAGE_LABEL[b.package_key] ?? titleCase(b.package_key)} · {b.days}d</td>
+                      <td className="mono">{b.unit_code ?? "—"}</td>
                       <td className="mono">{fmtDay(b.start_date)}<div style={{ color: "var(--dim)", fontSize: ".78rem" }}>{fmtStamp(b.created_at)}</div></td>
                       <td className="mono">{fmtTZS(b.total)}</td>
                       <td><Badge tone={PAYMENT_STATUS_TONE[b.payment_status]}>{titleCase(b.payment_status)}</Badge></td>
                       <td><Badge tone={BOOKING_STATUS_TONE[b.status]}>{titleCase(b.status)}</Badge></td>
                       <td>
                         <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                          {b.status === "pending" ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => setStatus(b, "confirmed")}>Confirm</button> : null}
-                          {b.status === "confirmed" ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setHandoverFor(b)}>Hand over</button> : null}
+                          {b.status === "pending" ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setAssignFor(b)}>Confirm &amp; assign</button> : null}
+                          {b.status === "confirmed" && !b.unit_code ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setAssignFor(b)}>Assign unit</button> : null}
+                          {b.status === "confirmed" && b.unit_code ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setActivateFor(b)}>Hand over</button> : null}
+                          {b.status === "confirmed" && b.unit_code ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => setAssignFor(b)}>Change unit</button> : null}
                           {b.status === "pending" || b.status === "confirmed" ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => setStatus(b, "cancelled")}>Cancel</button> : null}
                           <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => togglePaid(b)}>{b.payment_status === "paid" ? "Unpay" : "Mark paid"}</button>
                         </span>
@@ -289,12 +379,12 @@ export function AdminBookings() {
           {rentals.loading ? <div className="spinner" /> : null}
           {rentals.error ? <p className="form-error">{rentals.error}</p> : null}
           {!rentals.loading && (rentals.data ?? []).length === 0 ? (
-            <div className="empty"><strong>No rentals here</strong>Handovers create rentals; returns close them.</div>
+            <div className="empty"><strong>No rentals here</strong>Confirming a booking reserves a unit; handover starts its timer.</div>
           ) : null}
           {!rentals.loading && (rentals.data ?? []).length > 0 ? (
             <div className="table-wrap">
               <table className="data">
-                <thead><tr><th>Booking</th><th>Customer</th><th>Unit</th><th>Out</th><th>Due back</th><th>Returned</th><th>Late fee</th><th>Status</th><th></th></tr></thead>
+                <thead><tr><th>Booking</th><th>Customer</th><th>Unit</th><th>Out</th><th>Due back</th><th>Timer</th><th>Returned</th><th>Late fee</th><th>Status</th><th></th></tr></thead>
                 <tbody>
                   {rentals.data!.map((r) => (
                     <tr key={r.id}>
@@ -303,6 +393,15 @@ export function AdminBookings() {
                       <td className="mono">{r.unit_code ?? "—"}</td>
                       <td className="mono">{fmtStamp(r.start_at)}</td>
                       <td className="mono gold">{fmtStamp(r.expected_return_at)}</td>
+                      <td>
+                        {r.status === "active" || r.status === "overdue" ? (
+                          r.expected_return_at ? <Timer to={new Date(r.expected_return_at)} /> : <span className="hint">—</span>
+                        ) : r.status === "scheduled" ? (
+                          <span className="hint">starts at handover</span>
+                        ) : (
+                          <span className="hint">—</span>
+                        )}
+                      </td>
                       <td className="mono">{fmtStamp(r.actual_return_at)}</td>
                       <td className="mono">{r.late_fee ? fmtTZS(r.late_fee) : "—"}</td>
                       <td><Badge tone={RENTAL_STATUS_TONE[r.status]}>{RENTAL_STATUS_LABEL[r.status]}</Badge></td>
@@ -321,7 +420,8 @@ export function AdminBookings() {
         </>
       )}
 
-      {handoverFor ? <HandoverModal booking={handoverFor} onClose={() => setHandoverFor(null)} onDone={reload} /> : null}
+      {assignFor ? <AssignModal booking={assignFor} onClose={() => setAssignFor(null)} onDone={reload} /> : null}
+      {activateFor ? <ActivateModal booking={activateFor} onClose={() => setActivateFor(null)} onDone={reload} /> : null}
       {returnFor ? <ReturnModal rental={returnFor} onClose={() => setReturnFor(null)} onDone={reload} /> : null}
     </>
   );

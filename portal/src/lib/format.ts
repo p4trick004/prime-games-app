@@ -29,6 +29,13 @@ export function returnDateTime(startDate: string, startTime: string, days: numbe
   return new Date(`${date}T${time}:00+03:00`);
 }
 
+// Local wall-clock value for <input type="datetime-local">, so the round-trip
+// through new Date(...) keeps the intended instant.
+export function toDateTimeInput(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export function eatToday(): string {
   return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }

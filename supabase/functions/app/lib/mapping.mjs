@@ -25,16 +25,18 @@ export async function fetchIn(supabase, table, col, ids, columns = "*") {
 
 const ACTIVE_RENTAL = ["active", "overdue"];
 
-// bookings -> legacy Booking (adds customer_name, customer_phone, console_id).
+// bookings -> legacy Booking (adds customer_name/phone, the reserved console
+// and the scheduled rental fields the confirm/handover modals prefill).
 export async function mapBookings(supabase, rows) {
   if (rows.length === 0) return [];
   const customers = await mapById(supabase, "customers", rows.map((b) => b.customer_id), "id,full_name,phone");
-  const rentals = await fetchIn(supabase, "rentals", "booking_id", rows.map((b) => b.id), "id,booking_id,console_id,status,created_at");
+  const rentals = await fetchIn(supabase, "rentals", "booking_id", rows.map((b) => b.id), "id,booking_id,console_id,status,created_at,start_at,expected_return_at,condition_out");
+  const consoles = await mapById(supabase, "consoles", rentals.map((r) => r.console_id), "id,unit_code");
   const consoleByBooking = new Map();
   for (const r of rentals) {
     const cur = consoleByBooking.get(r.booking_id);
     // Prefer an active/overdue rental's console; otherwise the most recent assignment.
-    const rank = (x) => (ACTIVE_RENTAL.includes(x.status) ? 2 : x.console_id ? 1 : 0);
+    const rank = (x) => (ACTIVE_RENTAL.includes(x.status) || x.status === "scheduled" ? 2 : x.console_id ? 1 : 0);
     if (!cur || rank(r) > rank(cur) || (rank(r) === rank(cur) && String(r.created_at) > String(cur.created_at))) {
       consoleByBooking.set(r.booking_id, r);
     }
@@ -47,6 +49,11 @@ export async function mapBookings(supabase, rows) {
       customer_name: c?.full_name ?? "",
       customer_phone: c?.phone ?? "",
       console_id: r?.console_id ?? null,
+      unit_code: r?.console_id ? (consoles.get(r.console_id)?.unit_code ?? null) : null,
+      rental_status: r?.status ?? null,
+      rental_start_at: r?.start_at ?? null,
+      rental_expected_return_at: r?.expected_return_at ?? null,
+      rental_condition_out: r?.condition_out ?? null,
     };
   });
 }

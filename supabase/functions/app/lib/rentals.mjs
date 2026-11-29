@@ -1,7 +1,7 @@
-// Rental lifecycle: console handover (through the Phase 3 credit gate), returns,
-// and overdue marking. Handover/return run as single-transaction DB RPCs
-// (0013): the credit gate, console and booking updates commit or roll back
-// together. Basic/Standard (credit_limit 0) must be settled first.
+// Rental lifecycle: confirming a booking reserves a console (scheduled rental),
+// handover settles payment and starts the timer, and returns close the rental.
+// Each step runs as a single-transaction DB RPC (0013/0018): the credit gate,
+// console and booking updates commit or roll back together.
 import { CONSOLE_CONDITIONS, rpcFailure } from "./core.mjs";
 import { mapById } from "./mapping.mjs";
 
@@ -34,22 +34,42 @@ export async function mapRentals(supabase, rows) {
   });
 }
 
-// Hand over a console for a booking via the atomic handover_rental RPC:
-// rental activation through the credit gate, console rented, booking delivered.
-export async function handoverRental(supabase, input) {
-  const { data, error } = await supabase.rpc("handover_rental", {
+// Confirm a booking and reserve a console: creates/updates the scheduled rental
+// that handover later activates. No timer starts yet.
+export async function assignRental(supabase, input) {
+  const { data, error } = await supabase.rpc("assign_rental", {
     p_booking_id: input.booking_id,
     p_console_id: input.console_id,
-    p_start_at: validIsoOrNull(input.start_at),
     p_expected_return_at: validIsoOrNull(input.expected_return_at),
     p_condition_out: CONSOLE_CONDITIONS.includes(input.condition_out) ? input.condition_out : null,
     p_notes: typeof input.notes === "string" ? input.notes : null,
     p_actor: "admin",
   });
   if (error) {
-    if (error.code === "23505") return { error: "console_already_rented", status: 409 };
     return rpcFailure(error, {
-      booking_not_handoverable: 409,
+      booking_not_assignable: 409,
+      console_not_available: 409,
+      console_in_maintenance: 409,
+      rental_already_exists: 409,
+    });
+  }
+  if (!data) return { error: "database_request_failed", status: 503 };
+  const [view] = await mapRentals(supabase, [data]);
+  return { ok: true, rental: view };
+}
+
+// Handover: optionally record the remaining balance, then activate the reserved
+// rental (start_at = now, the shared timer's anchor) through the credit gate.
+export async function activateRental(supabase, input) {
+  const { data, error } = await supabase.rpc("activate_rental", {
+    p_booking_id: input.booking_id,
+    p_settle: input.settle !== false,
+    p_actor: "admin",
+  });
+  if (error) {
+    return rpcFailure(error, {
+      booking_not_confirmed: 409,
+      rental_not_assigned: 409,
       console_not_available: 409,
       console_in_maintenance: 409,
       rental_already_exists: 409,

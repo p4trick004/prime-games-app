@@ -150,6 +150,11 @@ export interface Booking {
   payment_status: PaymentStatus;
   notes: string | null;
   console_id: string | null;
+  unit_code: string | null;
+  rental_status: RentalStatus | null;
+  rental_start_at: string | null;
+  rental_expected_return_at: string | null;
+  rental_condition_out: ConditionGrade | null;
   created_at: string;
 }
 

@@ -9,6 +9,7 @@ import { ResetPassword } from "./pages/ResetPassword";
 import { Dashboard } from "./pages/Dashboard";
 import { Settings } from "./pages/Settings";
 import { Rules } from "./pages/Rules";
+import { Track } from "./pages/Track";
 
 import { AdminAuthProvider, useAdminAuth } from "./lib/adminAuth";
 import { ToastProvider } from "./components/admin/AdminUi";
@@ -71,6 +72,7 @@ export default function App() {
             <Route path="/register" element={<GuestOnly><Register /></GuestOnly>} />
             <Route path="/reset-password" element={<ResetPassword />} />
             <Route path="/rules" element={<Rules />} />
+            <Route path="/track" element={<Track />} />
             <Route path="/" element={<Protected><Dashboard /></Protected>} />
             <Route path="/browse" element={<Protected><Navigate to="/" replace state={{ openBooking: true }} /></Protected>} />
             <Route path="/profile" element={<Protected><Navigate to="/settings" replace /></Protected>} />

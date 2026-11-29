@@ -45,38 +45,49 @@ test("Model C: pending/confirmed are commitments, delivered/completed are debt",
   assert.equal(c.outstanding, 40000);
 });
 
-test("credit gate: over-limit handover fails 402 and rolls back atomically", async () => {
+test("credit gate: over-limit activation fails 402 and rolls back atomically", async () => {
   const ctx = setup();
   const token = await adminToken(ctx);
   await seedCustomer(ctx);
   await seedConsole(ctx);
   const booking = await seed(ctx, "bookings", bookingFields(CUST, { status: "confirmed", payment_status: "unpaid", total: 31000 }));
-  const res = await call(ctx, "admin_rental_handover", {
+  const assign = await call(ctx, "admin_booking_confirm", {
     method: "POST", admin: token,
-    body: { booking_id: booking.id, console_id: CONSOLE, start_at: "2026-12-01T10:00:00Z", condition_out: "good" },
+    body: { booking_id: booking.id, console_id: CONSOLE, expected_return_at: "2026-12-02T10:00:00Z", condition_out: "good" },
+  });
+  assert.equal(assign.status, 200, JSON.stringify(assign.body));
+  assert.equal(assign.body.rental.status, "scheduled");
+  const res = await call(ctx, "admin_rental_activate", {
+    method: "POST", admin: token, body: { booking_id: booking.id, settle: false },
   });
   assert.equal(res.status, 402);
   assert.equal(res.body.error, "credit_limit_exceeded");
-  // Full rollback: no rental, console untouched, booking untouched.
-  assert.equal(ctx.supabase._tables.rentals.length, 0);
+  // Full rollback: rental stays scheduled, console untouched, booking untouched.
+  assert.equal(ctx.supabase._tables.rentals.length, 1);
+  assert.equal(ctx.supabase._tables.rentals[0].status, "scheduled");
+  assert.equal(ctx.supabase._tables.rentals[0].start_at ?? null, null);
   const console = ctx.supabase._tables.consoles.find((c) => c.id === CONSOLE);
   assert.equal(console.status, "available");
   const b = ctx.supabase._tables.bookings.find((x) => x.id === booking.id);
   assert.equal(b.status, "confirmed");
 });
 
-test("credit gate: settled booking allows Basic handover; other unpaid future booking does not block", async () => {
+test("credit gate: settled booking allows Basic activation; other unpaid future booking does not block", async () => {
   const ctx = setup();
   const token = await adminToken(ctx);
   await seedCustomer(ctx);
   await seedConsole(ctx);
   const booking = await seed(ctx, "bookings", bookingFields(CUST, { status: "confirmed", payment_status: "unpaid", total: 31000 }));
   await seed(ctx, "bookings", bookingFields(CUST, { status: "pending", payment_status: "unpaid", total: 50000, start_date: "2026-12-20" }));
+  const assign = await call(ctx, "admin_booking_confirm", {
+    method: "POST", admin: token,
+    body: { booking_id: booking.id, console_id: CONSOLE, expected_return_at: "2026-12-02T10:00:00Z", condition_out: "good" },
+  });
+  assert.equal(assign.status, 200, JSON.stringify(assign.body));
   const pay = await call(ctx, "admin_booking_update", { method: "POST", admin: token, body: { id: booking.id, payment_status: "paid" } });
   assert.equal(pay.status, 200);
-  const res = await call(ctx, "admin_rental_handover", {
-    method: "POST", admin: token,
-    body: { booking_id: booking.id, console_id: CONSOLE, start_at: "2026-12-01T10:00:00Z", condition_out: "good" },
+  const res = await call(ctx, "admin_rental_activate", {
+    method: "POST", admin: token, body: { booking_id: booking.id },
   });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.rental.status, "active");
@@ -86,15 +97,19 @@ test("credit gate: settled booking allows Basic handover; other unpaid future bo
   assert.equal(console.status, "rented");
 });
 
-test("credit gate: premium credit limit carries an unpaid handover", async () => {
+test("credit gate: premium credit limit carries an unpaid activation", async () => {
   const ctx = setup();
   const token = await adminToken(ctx);
   await seedCustomer(ctx, { customer_tier: "premium", credit_limit: 50000 });
   await seedConsole(ctx);
   const booking = await seed(ctx, "bookings", bookingFields(CUST, { status: "confirmed", payment_status: "unpaid", total: 31000 }));
-  const res = await call(ctx, "admin_rental_handover", {
+  const assign = await call(ctx, "admin_booking_confirm", {
     method: "POST", admin: token,
-    body: { booking_id: booking.id, console_id: CONSOLE, start_at: "2026-12-01T10:00:00Z", condition_out: "good" },
+    body: { booking_id: booking.id, console_id: CONSOLE, expected_return_at: "2026-12-02T10:00:00Z", condition_out: "good" },
+  });
+  assert.equal(assign.status, 200, JSON.stringify(assign.body));
+  const res = await call(ctx, "admin_rental_activate", {
+    method: "POST", admin: token, body: { booking_id: booking.id, settle: false },
   });
   assert.equal(res.status, 200, JSON.stringify(res.body));
 });

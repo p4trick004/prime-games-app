@@ -90,6 +90,7 @@ const I18N = {
     "conf.failedTitle": "We couldn't send your booking",
     "conf.failedSub": "Our booking service is temporarily unavailable. Send the same request on WhatsApp below, or try again — we confirm within 30 minutes.",
     "conf.refLabel": "Booking reference",
+    "conf.track": "Track this rental",
     "conf.retry": "Try sending again",
     "conf.stepsTitle": "What happens next",
     "conf.s1": "Your booking is received in our system — we review and confirm it within 30 minutes (8:00–22:00 EAT). No further action is needed.",
@@ -215,6 +216,7 @@ const I18N = {
     "conf.failedTitle": "Hatukuweza kutuma oda yako",
     "conf.failedSub": "Huduma yetu ya oda haipatikani kwa sasa. Tuma ombi lilelile kwa WhatsApp hapa chini, au jaribu tena — tunathibitisha ndani ya dakika 30.",
     "conf.refLabel": "Namba ya oda",
+    "conf.track": "Fuatilia oda hii",
     "conf.retry": "Jaribu kutuma tena",
     "conf.stepsTitle": "Kinachofuata",
     "conf.s1": "Oda yako imepokelewa kwenye mfumo wetu — tunaikagua na kuithibitisha ndani ya dakika 30 (8:00–22:00 EAT). Hakuna hatua nyingine inayohitajika.",
@@ -457,6 +459,13 @@ function renderConfirmation(b) {
   check.classList.toggle("is-error", !b.sent);
   $("#sumSent").hidden = !b.sent;
   if (b.sent) $("#sumRef").textContent = b.ref;
+  const track = $("#trackLink");
+  if (track) {
+    track.hidden = !b.sent;
+    if (b.sent && b.ref) {
+      track.href = `${window.PG_PORTAL_BASE || "/app/index.html"}#/track?ref=${encodeURIComponent(b.ref)}`;
+    }
+  }
   $("#whatsappLink").hidden = b.sent;
   $("#whatsappLink").textContent = t("conf.wa");
   $("#confRetry").hidden = b.sent !== false;

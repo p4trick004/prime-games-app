@@ -9,7 +9,7 @@ import { PACKAGE_META } from "../lib/pricing";
 import { fmtTZS, fmtDateShort, fmtTime } from "../lib/format";
 import { fmtStamp } from "../lib/adminLabels";
 import { WHATSAPP_NUMBER } from "../config";
-import { StatCard, Badge, Countdown, Spinner, Empty, Ic } from "../components/ui";
+import { StatCard, Badge, Countdown, Timer, Spinner, Empty, Ic } from "../components/ui";
 import { BookingDialog } from "../components/BookingDialog";
 import { NotificationBell, type Notice } from "../components/NotificationBell";
 
@@ -224,6 +224,15 @@ export function Dashboard() {
                           <span className="mono cyan">{rental.booking_ref ?? "—"}</span> · {pkgName(rental.package_key)} · out since {fmtStamp(rental.start_at)}
                         </p>
                       </div>
+                    </div>
+
+                    <div className="rental-timer">
+                      <span className="mini-label">{rental.status === "overdue" ? "Overdue by" : "Time remaining to return"}</span>
+                      {rental.expected_return_at ? (
+                        rental.status === "overdue"
+                          ? <Timer to={new Date(rental.expected_return_at)} />
+                          : <Countdown to={new Date(rental.expected_return_at)} />
+                      ) : <span className="mono">—</span>}
                     </div>
 
                     <div className="rental-grid">

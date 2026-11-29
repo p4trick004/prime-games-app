@@ -93,6 +93,28 @@ export function Countdown({ to }: { to: Date }) {
   );
 }
 
+// Compact live timer for tables: remaining time to the due date, or how long
+// it is overdue. Same source timestamp as the customer Countdown.
+export function Timer({ to }: { to: Date }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const diff = to.getTime() - now;
+  const late = diff < 0;
+  let s = Math.floor(Math.abs(diff) / 1000);
+  const days = Math.floor(s / 86400); s %= 86400;
+  const hours = Math.floor(s / 3600); s %= 3600;
+  const mins = Math.floor(s / 60);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return (
+    <span className="mono" role="timer" style={{ color: late ? "var(--red)" : "var(--cyan)", whiteSpace: "nowrap" }}>
+      {late ? "overdue " : ""}{days > 0 ? `${days}d ` : ""}{pad(hours)}:{pad(mins)}:{pad(s)}
+    </span>
+  );
+}
+
 export function Spinner() {
   return <div className="spinner" role="status" aria-label="Loading" />;
 }

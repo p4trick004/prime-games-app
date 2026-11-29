@@ -24,7 +24,7 @@ import {
   registerCustomer, requestGuestLink, approveLink, rejectLink, findGuestByPhone,
 } from "./lib/customers.mjs";
 import { appendPayment, aggregateOutstanding, revenueStats } from "./lib/ledger.mjs";
-import { handoverRental, returnRental, markOverdue, mapRentals } from "./lib/rentals.mjs";
+import { assignRental, activateRental, returnRental, markOverdue, mapRentals } from "./lib/rentals.mjs";
 import {
   submitKyc, createKycUploadUrl, registerKycDocument, adminVerifyKyc, adminKycDownloadUrl, listKycDocuments,
 } from "./lib/kyc.mjs";
@@ -181,6 +181,53 @@ async function handleBookingPaymentComplete(request, supabase) {
     .update({ payment_status: "paid" }).eq("id", booking.id).select("ref,payment_status").maybeSingle();
   if (updateError || !data) return failed();
   return json({ ok: true, booking: data, pay_to: { mpesa_number: M_PESA_MERCHANT.number, name: M_PESA_MERCHANT.name } });
+}
+
+// Public guest tracking: booking ref + the phone used to book. Returns only the
+// booking status and the assigned rental's timer fields.
+async function handleTrackBooking(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body) return bad();
+  const rawRef = typeof body.ref === "string" ? body.ref.trim().toUpperCase() : "";
+  const ref = REF_RE.test(rawRef) ? rawRef : null;
+  const phone = normalizePhone(body.phone);
+  if (!ref || !phone) return bad();
+  const { data: booking, error } = await supabase.from("bookings").select("*").eq("ref", ref).maybeSingle();
+  if (error) return failed();
+  if (!booking) return json({ error: "not_found" }, 404);
+  const { data: customer } = await supabase.from("customers").select("phone").eq("id", booking.customer_id).maybeSingle();
+  if (!customer || normalizePhone(customer.phone) !== phone) return json({ error: "not_found" }, 404);
+
+  const { data: rentals, error: rErr } = await supabase.from("rentals").select("*")
+    .eq("booking_id", booking.id).order("created_at", { ascending: false }).limit(1);
+  if (rErr) return failed();
+  const rental = Array.isArray(rentals) ? rentals[0] ?? null : null;
+  let consoleRow = null;
+  if (rental?.console_id) {
+    const { data } = await supabase.from("consoles").select("id,unit_code,name").eq("id", rental.console_id).maybeSingle();
+    consoleRow = data ?? null;
+  }
+  return json({
+    ok: true,
+    booking: {
+      ref: booking.ref,
+      status: booking.status,
+      payment_status: booking.payment_status,
+      package_key: booking.package_key,
+      days: booking.days,
+      total: booking.total,
+      start_date: booking.start_date,
+      start_time: booking.start_time,
+    },
+    rental: rental ? {
+      status: rental.status,
+      start_at: rental.start_at,
+      expected_return_at: rental.expected_return_at,
+      actual_return_at: rental.actual_return_at,
+      unit_code: consoleRow?.unit_code ?? null,
+      console_name: consoleRow?.name ?? null,
+    } : null,
+  });
 }
 
 async function attachBookingGames(supabase, bookingId, gameIds) {
@@ -692,11 +739,31 @@ async function handleAdminRentals(request, supabase) {
   return json({ ok: true, items: await mapRentals(supabase, r.data) });
 }
 
-async function handleAdminRentalHandover(request, supabase) {
+// Confirm a booking and reserve its console (no timer yet).
+async function handleAdminBookingConfirm(request, supabase) {
   const body = await readJsonBody(request);
   if (!body || !UUID_RE.test(String(body.booking_id)) || !UUID_RE.test(String(body.console_id))) return bad();
+  if (body.expected_return_at !== undefined && body.expected_return_at !== null
+    && (typeof body.expected_return_at !== "string" || Number.isNaN(Date.parse(body.expected_return_at)))) {
+    return bad();
+  }
+  if (body.condition_out !== undefined && !CONSOLE_CONDITIONS.includes(body.condition_out)) return bad();
+  if (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 500)) return bad();
   try {
-    const res = await handoverRental(supabase, body);
+    const res = await assignRental(supabase, body);
+    return res.error ? json({ error: res.error }, res.status) : json(res);
+  } catch {
+    return failed();
+  }
+}
+
+// Handover: confirm payment (optional) and start the rental timer.
+async function handleAdminRentalActivate(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || !UUID_RE.test(String(body.booking_id))) return bad();
+  if (body.settle !== undefined && typeof body.settle !== "boolean") return bad();
+  try {
+    const res = await activateRental(supabase, body);
     return res.error ? json({ error: res.error }, res.status) : json(res);
   } catch {
     return failed();
@@ -1346,6 +1413,7 @@ const CUSTOMER_GET = {
 const CUSTOMER_POST = {
   create_booking: handleCreateBooking,
   booking_payment_complete: handleBookingPaymentComplete,
+  track_booking: handleTrackBooking,
   register_customer: handleRegisterCustomer,
   link_guest: handleLinkGuest,
   kyc_submit: handleSubmitKyc,
@@ -1375,7 +1443,8 @@ const ADMIN_POST = {
   admin_customer_update: handleAdminCustomerUpdate,
   admin_link_approve: handleAdminLinkApprove,
   admin_link_reject: handleAdminLinkReject,
-  admin_rental_handover: handleAdminRentalHandover,
+  admin_booking_confirm: handleAdminBookingConfirm,
+  admin_rental_activate: handleAdminRentalActivate,
   admin_rental_return: handleAdminRentalReturn,
   admin_rental_overdue: handleAdminRentalOverdue,
   admin_console_create: handleAdminConsoleCreate,

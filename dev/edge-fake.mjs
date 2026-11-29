@@ -271,40 +271,70 @@ export function createFakeSupabase() {
     });
   }
 
-  function rpcHandover(a) {
+  
+
+  // 0018: confirm + reserve a console (scheduled rental, no timer yet).
+  function rpcAssign(a) {
     const booking = byId("bookings", a.p_booking_id);
     if (!booking) fail("P0002", "booking_not_found");
-    if (["cancelled", "completed"].includes(booking.status)) fail("P0001", "booking_not_handoverable");
+    if (!["pending", "confirmed"].includes(booking.status)) fail("P0001", "booking_not_assignable");
     const consoleRow = byId("consoles", a.p_console_id);
     if (!consoleRow) fail("P0002", "console_not_found");
     if (consoleRow.status !== "available") fail("P0001", "console_not_available");
     if (tables.maintenance.some((m) => m.console_id === consoleRow.id && ["open", "in_progress"].includes(m.status))) {
       fail("P0001", "console_in_maintenance");
     }
-    const existing = tables.rentals.filter((r) => r.booking_id === a.p_booking_id);
+    if (tables.rentals.some((r) => r.console_id === consoleRow.id && ["active", "overdue"].includes(r.status) && r.booking_id !== booking.id)) {
+      fail("P0001", "console_not_available");
+    }
+    const existing = tables.rentals.filter((r) => r.booking_id === booking.id);
     if (existing.some((r) => ["active", "overdue", "returned"].includes(r.status))) fail("P0001", "rental_already_exists");
-    const start = a.p_start_at ?? now();
-    const expected = a.p_expected_return_at ?? new Date(Date.parse(start) + booking.days * 86400000).toISOString();
-    if (Date.parse(expected) < Date.parse(start)) fail("P0001", "invalid_input");
+    const expected = a.p_expected_return_at ?? new Date(Date.now() + booking.days * 86400000).toISOString();
+    if (!(Date.parse(expected) > Date.now())) fail("P0001", "invalid_input");
     const condition = CONDITIONS.includes(a.p_condition_out) ? a.p_condition_out : consoleRow.condition_grade;
     const scheduled = existing.filter((r) => r.status === "scheduled")
       .sort((x, y) => String(x.created_at).localeCompare(String(y.created_at)))[0];
     let rental;
     if (scheduled) {
       rental = upd("rentals", scheduled.id, {
-        console_id: a.p_console_id, status: "active", start_at: start, expected_return_at: expected,
+        console_id: consoleRow.id, expected_return_at: expected,
         condition_out: condition, notes: a.p_notes ?? scheduled.notes ?? null,
       });
     } else {
       rental = ins("rentals", {
         id: crypto.randomUUID(), customer_id: booking.customer_id, booking_id: booking.id,
-        console_id: a.p_console_id, status: "active", start_at: start, expected_return_at: expected,
+        console_id: consoleRow.id, status: "scheduled", expected_return_at: expected,
         condition_out: condition, notes: a.p_notes ?? null,
       });
     }
+    upd("bookings", booking.id, { status: "confirmed" });
+    return rental;
+  }
+
+  // 0018: handover = settle (optional) + activate the reserved rental (timer start).
+  function rpcActivate(a) {
+    const booking = byId("bookings", a.p_booking_id);
+    if (!booking) fail("P0002", "booking_not_found");
+    if (booking.status !== "confirmed") fail("P0001", "booking_not_confirmed");
+    const existing = tables.rentals.filter((r) => r.booking_id === booking.id);
+    if (existing.some((r) => ["active", "overdue", "returned"].includes(r.status))) fail("P0001", "rental_already_exists");
+    const rental = existing.filter((r) => r.status === "scheduled")
+      .sort((x, y) => String(x.created_at).localeCompare(String(y.created_at)))[0];
+    if (!rental || !rental.console_id) fail("P0001", "rental_not_assigned");
+    const consoleRow = byId("consoles", rental.console_id);
+    if (!consoleRow) fail("P0002", "console_not_found");
+    if (consoleRow.status !== "available") fail("P0001", "console_not_available");
+    if (tables.maintenance.some((m) => m.console_id === consoleRow.id && ["open", "in_progress"].includes(m.status))) {
+      fail("P0001", "console_in_maintenance");
+    }
+    if (a.p_settle !== false) rpcSettle({ p_booking_id: booking.id }, 1);
+    const start = now();
+    let expected = rental.expected_return_at ?? new Date(Date.now() + booking.days * 86400000).toISOString();
+    if (Date.parse(expected) <= Date.parse(start)) expected = new Date(Date.now() + booking.days * 86400000).toISOString();
+    const updated = upd("rentals", rental.id, { status: "active", start_at: start, expected_return_at: expected });
     upd("consoles", consoleRow.id, { status: "rented" });
     upd("bookings", booking.id, { status: "delivered" });
-    return rental;
+    return updated;
   }
 
   function rpcReturn(a) {
@@ -366,10 +396,17 @@ export function createFakeSupabase() {
     if (a.p_payment_status != null && a.p_payment_status !== booking.payment_status) {
       rpcSettle({ p_booking_id: booking.id }, a.p_payment_status === "paid" ? 1 : -1);
     }
-    return upd("bookings", booking.id, {
+    const updated = upd("bookings", booking.id, {
       status: a.p_status ?? booking.status,
       notes: a.p_clear_notes ? null : (a.p_notes ?? booking.notes ?? null),
     });
+    // 0018: a booking that is no longer confirmed releases its reserved unit.
+    if (["pending", "cancelled"].includes(updated.status)) {
+      for (const r of tables.rentals) {
+        if (r.booking_id === booking.id && r.status === "scheduled") upd("rentals", r.id, { status: "cancelled" });
+      }
+    }
+    return updated;
   }
 
   function rpcAdminUpdateCustomer(a) {
@@ -423,7 +460,8 @@ export function createFakeSupabase() {
 
   const ATOMIC_RPCS = {
     resolve_guest_customer: rpcResolveGuest,
-    handover_rental: rpcHandover,
+    assign_rental: rpcAssign,
+    activate_rental: rpcActivate,
     return_rental: rpcReturn,
     settle_booking: (a) => rpcSettle(a, 1),
     unsettle_booking: (a) => rpcSettle(a, -1),

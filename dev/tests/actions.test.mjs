@@ -1,4 +1,4 @@
-// End-to-end lifecycle exercising ALL 51 router actions against the local fake,
+// End-to-end lifecycle exercising ALL 53 router actions against the local fake,
 // with a coverage assertion so a new/removed action fails this suite.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -14,20 +14,20 @@ const U3 = "33333333-3333-4333-8333-333333333333"; // link rejected
 
 const ALL_ACTIONS = [
   "my_bookings", "auth_me", "my_rentals", "my_payments",
-  "create_booking", "booking_payment_complete", "register_customer", "link_guest", "kyc_submit", "kyc_upload_url", "kyc_register",
+  "create_booking", "booking_payment_complete", "track_booking", "register_customer", "link_guest", "kyc_submit", "kyc_upload_url", "kyc_register",
   "admin_login",
   "admin_bookings", "admin_stats", "admin_customers", "admin_credit_events", "admin_links",
   "admin_rentals", "admin_consoles", "admin_console_location", "admin_console_detail", "admin_maintenance", "admin_games", "admin_transactions",
   "admin_incidents", "admin_kyc", "admin_kyc_url",
   "admin_booking_update", "admin_customer_update", "admin_link_approve", "admin_link_reject",
-  "admin_rental_handover", "admin_rental_return", "admin_rental_overdue",
+  "admin_booking_confirm", "admin_rental_activate", "admin_rental_return", "admin_rental_overdue",
   "admin_console_create", "admin_console_update", "admin_console_retire", "admin_maintenance_create", "admin_maintenance_update",
   "admin_console_accessories_set", "admin_console_media_upload_url", "admin_console_media_register", "admin_console_media_remove",
   "admin_game_create", "admin_game_update", "admin_transaction_create", "admin_transaction_update",
   "admin_refund", "admin_incident_create", "admin_incident_update", "admin_kyc_verify",
 ];
 
-test("full lifecycle covers all 51 actions", async () => {
+test("full lifecycle covers all 53 actions", async () => {
   const ctx = setup();
   resetJwksCache();
   const covered = new Set();
@@ -115,8 +115,11 @@ test("full lifecycle covers all 51 actions", async () => {
   assert.ok(maintList.items.some((m) => m.id === maint.item.id));
   const duringRepair = await hit("admin_consoles", A);
   assert.equal(duringRepair.items.find((c) => c.id === consoleId).status, "maintenance");
-  // A unit under an open ticket cannot be handed over.
-  const blocked = await call(ctx, "admin_rental_handover", { method: "POST", admin, body: { booking_id: guestBookingId, console_id: consoleId } });
+  // A unit under an open ticket cannot be assigned to a booking.
+  const blocked = await call(ctx, "admin_booking_confirm", {
+    method: "POST", admin,
+    body: { booking_id: guestBookingId, console_id: consoleId, expected_return_at: "2026-12-03T10:00:00Z" },
+  });
   assert.equal(blocked.status, 409);
   assert.equal(blocked.body.error, "console_in_maintenance");
   await post("admin_maintenance_update", { id: maint.item.id, status: "resolved", resolved_at: new Date().toISOString() }, A);
@@ -167,20 +170,55 @@ test("full lifecycle covers all 51 actions", async () => {
   assert.ok(games.items.some((g) => g.id === game.item.id));
   await post("admin_game_update", { id: game.item.id, genre: "Sports" }, A);
 
-  // --- booking administration + settlement ---
+  // --- booking administration: confirm now assigns the console ---
   const bookings = await hit("admin_bookings", A);
   assert.ok(bookings.items.length >= 3);
   const filtered = await hit("admin_bookings", { ...A, params: { status: "pending" } });
   assert.ok(filtered.items.every((b) => b.status === "pending"));
-  await post("admin_booking_update", { id: guestBookingId, status: "confirmed", notes: "Confirmed by phone" }, A);
-  await post("admin_booking_update", { id: guestBookingId, payment_status: "paid" }, A);
+  await post("admin_booking_update", { id: guestBookingId, notes: "Confirmed by phone" }, A);
 
-  // --- rental lifecycle: handover -> overdue -> return ---
-  const handover = await post("admin_rental_handover", {
+  const confirmed = await post("admin_booking_confirm", {
     booking_id: guestBookingId, console_id: consoleId,
-    start_at: "2026-12-01T10:00:00Z", condition_out: "good",
+    expected_return_at: "2026-12-03T10:00:00Z", condition_out: "good", notes: "2 controllers",
   }, A);
+  assert.equal(confirmed.rental.status, "scheduled", "confirming reserves the unit, no timer yet");
+  const confirmedRow = (await hit("admin_bookings", A)).items.find((b) => b.id === guestBookingId);
+  assert.equal(confirmedRow.status, "confirmed");
+  assert.equal(confirmedRow.unit_code, "PS5-01");
+  assert.equal(confirmedRow.rental_status, "scheduled");
+  const reassigned = await post("admin_booking_confirm", {
+    booking_id: guestBookingId, console_id: consoleId,
+    expected_return_at: "2026-12-03T12:00:00Z", condition_out: "excellent",
+  }, A);
+  assert.equal(reassigned.rental.id, confirmed.rental.id, "re-confirming updates the same reservation");
+  assert.equal(reassigned.rental.expected_return_at, "2026-12-03T12:00:00.000Z");
+
+  // --- guest tracking by ref + phone ---
+  const tracked = await post("track_booking", { ref: guest.booking.ref, phone: "0712345678" });
+  assert.equal(tracked.booking.status, "confirmed");
+  assert.equal(tracked.rental.status, "scheduled");
+  assert.equal(tracked.rental.unit_code, "PS5-01");
+  const wrongPhone = await call(ctx, "track_booking", { method: "POST", body: { ref: guest.booking.ref, phone: "0700000009" } });
+  assert.equal(wrongPhone.status, 404);
+  const missingRef = await call(ctx, "track_booking", { method: "POST", body: { ref: "PG-ZZZZZZ", phone: "0712345678" } });
+  assert.equal(missingRef.status, 404);
+
+  // --- rental lifecycle: handover = payment + timer, then overdue/return ---
+  const unpaidHandover = await call(ctx, "admin_rental_activate", {
+    method: "POST", admin, body: { booking_id: guestBookingId, settle: false },
+  });
+  assert.equal(unpaidHandover.status, 402, "basic tier must settle before activation");
+  assert.equal(unpaidHandover.body.error, "credit_limit_exceeded");
+
+  const handover = await post("admin_rental_activate", { booking_id: guestBookingId }, A);
+  assert.equal(handover.rental.status, "active");
+  assert.ok(handover.rental.start_at, "handover stamps the timer start");
+  assert.ok(Math.abs(Date.parse(handover.rental.start_at) - Date.now()) < 60000, "timer starts now");
+  assert.equal(handover.rental.expected_return_at, "2026-12-03T12:00:00.000Z");
   const rentalId = handover.rental.id;
+  const paidRow = (await hit("admin_bookings", A)).items.find((b) => b.id === guestBookingId);
+  assert.equal(paidRow.payment_status, "paid", "handover settles the remaining balance");
+  assert.equal(paidRow.status, "delivered");
   const duringRental = await hit("admin_consoles", A);
   assert.equal(duringRental.items.find((c) => c.id === consoleId).status, "rented");
   const busyRetire = await call(ctx, "admin_console_retire", { method: "POST", admin, body: { id: consoleId, retired: true } });
@@ -193,6 +231,9 @@ test("full lifecycle covers all 51 actions", async () => {
     rental_id: rentalId, actual_return_at: "2026-12-03T10:00:00Z", late_fee: 2000, condition_in: "good",
   }, A);
   assert.equal(returned.rental.status, "returned");
+  const trackedAfter = await post("track_booking", { ref: guest.booking.ref, phone: "0712345678" });
+  assert.equal(trackedAfter.rental.status, "returned");
+  assert.ok(trackedAfter.rental.actual_return_at);
   const myRentals = await hit("my_rentals", { customer: t2 });
   assert.ok(myRentals.items.some((r) => r.id === rentalId));
 
@@ -235,7 +276,7 @@ test("full lifecycle covers all 51 actions", async () => {
   assert.equal(stats.stats.total_bookings, 3);
 
   assert.deepEqual([...covered].sort(), [...ALL_ACTIONS].sort(), "every router action must be exercised");
-  assert.equal(covered.size, 51);
+  assert.equal(covered.size, 53);
 });
 
 test("create_booking rejects invalid input", async () => {
@@ -297,6 +338,42 @@ test("console assets validate input", async () => {
   assert.equal((await call(ctx, "admin_console_media_register", { method: "POST", admin, body: oversized })).status, 400);
 
   assert.equal((await call(ctx, "admin_console_media_remove", { method: "POST", admin, body: { media_id: missing } })).status, 404);
+});
+
+test("confirming reserves a unit; cancelling releases it; activation needs an assignment", async () => {
+  const ctx = setup();
+  const admin = await adminToken(ctx);
+  const guest = await call(ctx, "create_booking", { method: "POST", body: guestBookingBody() });
+  const bookingId = guest.body.booking.id;
+  const con = await call(ctx, "admin_console_create", { method: "POST", admin, body: { unit_code: "PS5-30", model: "PS5 Digital", condition_grade: "good" } });
+  const consoleId = con.body.item.id;
+
+  await call(ctx, "admin_booking_update", { method: "POST", admin, body: { id: bookingId, status: "confirmed" } });
+  const noUnit = await call(ctx, "admin_rental_activate", { method: "POST", admin, body: { booking_id: bookingId } });
+  assert.equal(noUnit.status, 409);
+  assert.equal(noUnit.body.error, "rental_not_assigned");
+
+  const assigned = await call(ctx, "admin_booking_confirm", {
+    method: "POST", admin,
+    body: { booking_id: bookingId, console_id: consoleId, expected_return_at: "2026-12-04T10:00:00Z" },
+  });
+  assert.equal(assigned.status, 200);
+  assert.equal(assigned.body.rental.status, "scheduled");
+
+  const cancelled = await call(ctx, "admin_booking_update", { method: "POST", admin, body: { id: bookingId, status: "cancelled" } });
+  assert.equal(cancelled.status, 200);
+  assert.equal(ctx.supabase._tables.rentals.find((r) => r.booking_id === bookingId).status, "cancelled");
+
+  const afterCancel = await call(ctx, "admin_rental_activate", { method: "POST", admin, body: { booking_id: bookingId } });
+  assert.equal(afterCancel.status, 409);
+  assert.equal(afterCancel.body.error, "booking_not_confirmed");
+
+  const reassign = await call(ctx, "admin_booking_confirm", {
+    method: "POST", admin,
+    body: { booking_id: bookingId, console_id: consoleId, expected_return_at: "2026-12-04T10:00:00Z" },
+  });
+  assert.equal(reassign.status, 409);
+  assert.equal(reassign.body.error, "booking_not_assignable");
 });
 
 test("admin updates reject unknown ids and empty patches", async () => {
