@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { adminApi } from "../../lib/adminApi";
 import { ApiError } from "../../lib/api";
 import type { Booking, BookingStatus, ConsoleUnit, Rental, RentalStatus } from "../../lib/adminTypes";
@@ -179,53 +179,108 @@ function ActivateModal({ booking, onClose, onDone }: { booking: Booking; onClose
   );
 }
 
+const LATE_FEE_PER_HOUR = 2000;
+
+// Mirrors the server rule (0021): complete hours late × 2,000. Shown as a
+// preview only — the database computes and stores the authoritative amount.
+function lateFeePreview(dueIso: string | null, at: number): number {
+  if (!dueIso) return 0;
+  const due = new Date(dueIso).getTime();
+  if (!Number.isFinite(due) || at <= due) return 0;
+  return Math.floor((at - due) / 3600000) * LATE_FEE_PER_HOUR;
+}
+
+function returnError(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.message === "rental_not_active") return "This rental is already closed — nothing to change.";
+    if (e.message === "backdate_reason_required") return "An earlier return time needs a reason (at least 3 characters).";
+    if (e.message === "invalid_input") return "Check the return time — it cannot be in the future or before the rental started.";
+  }
+  return e instanceof Error ? e.message : "Return failed.";
+}
+
 function ReturnModal({ rental, onClose, onDone }: { rental: Rental; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
-  const [lateFee, setLateFee] = useState("0");
+  // Blank means "use server time at confirmation" — the default path.
+  const [entered, setEntered] = useState("");
+  const [reason, setReason] = useState("");
   const [condition, setCondition] = useState<(typeof CONDITIONS)[number]>("good");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(id);
+  }, []);
+
+  const enteredMs = entered ? new Date(entered).getTime() : null;
+  const backdated = enteredMs !== null && enteredMs < now - 120000;
+  const fee = lateFeePreview(rental.expected_return_at, enteredMs ?? now);
+  const reasonMissing = backdated && reason.trim().length < 3;
 
   async function submit() {
+    if (reasonMissing) { setErr("An earlier return time needs a reason (at least 3 characters)."); return; }
     setBusy(true); setErr(null);
     try {
       await adminApi("admin_rental_return", {
         method: "POST",
         body: {
           rental_id: rental.id,
-          actual_return_at: new Date().toISOString(),
-          late_fee: Number(lateFee) || 0,
+          actual_return_at: entered ? new Date(entered).toISOString() : undefined,
+          reason: backdated ? reason.trim() : undefined,
           condition_in: condition,
           notes: notes.trim() || undefined,
         },
       });
-      toast(`${rental.booking_ref ?? "Rental"} returned — console freed, booking completed.`);
+      toast(`${rental.booking_ref ?? "Rental"} returned — console freed, booking completed${fee > 0 ? `, ${fmtTZS(fee)} late fee pending` : ""}.`);
       onDone(); onClose();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Return failed.");
+      setErr(returnError(e));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal open title={`Return — ${rental.booking_ref ?? rental.id}`} sub={`${rental.customer_name} · unit ${rental.unit_code ?? "—"}`}
+    <Modal open title={`End rental — ${rental.booking_ref ?? rental.id}`} sub={`${rental.customer_name} · unit ${rental.unit_code ?? "—"}`}
       onClose={onClose}
       footer={<>
-        <button className="btn btn-ghost" type="button" onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" type="button" onClick={submit} disabled={busy}>{busy ? "Processing…" : "Confirm return"}</button>
+        <button className="btn btn-ghost" type="button" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn btn-primary" type="button" onClick={submit} disabled={busy || reasonMissing}>{busy ? "Processing…" : "Confirm return"}</button>
       </>}>
+      <dl className="kv">
+        <dt>Rental</dt>
+        <dd className="mono cyan">{rental.booking_ref ?? rental.id.slice(0, 8)}</dd>
+        <dt>Console</dt>
+        <dd className="mono">{rental.unit_code ?? "—"}</dd>
+        <dt>Due back</dt>
+        <dd className="mono gold">{rental.expected_return_at ? fmtStamp(rental.expected_return_at) : "—"}</dd>
+        <dt>Late fee</dt>
+        <dd className="mono" style={{ color: fee > 0 ? "var(--gold)" : "var(--green)" }}>{fmtTZS(fee)}</dd>
+      </dl>
+      <p className="hint" style={{ marginTop: 0 }}>
+        Calculated on the server as complete hours late × {fmtTZS(LATE_FEE_PER_HOUR)}. Closing a rental does not cancel an outstanding balance.
+      </p>
       <div className="field-row">
         <Field label="Condition in">
           <select value={condition} onChange={(e) => setCondition(e.target.value as (typeof CONDITIONS)[number])}>
             {CONDITIONS.map((c) => <option key={c} value={c}>{CONDITION_LABEL[c]}</option>)}
           </select>
         </Field>
-        <Field label="Late fee (TSh)">
-          <input type="number" min={0} value={lateFee} onChange={(e) => setLateFee(e.target.value)} />
+        <Field label="Returned at (optional backdate)">
+          <input type="datetime-local" value={entered} max={toDateTimeInput(new Date(now))} onChange={(e) => setEntered(e.target.value)} />
         </Field>
       </div>
+      <p className="hint" style={{ marginTop: 0 }}>
+        {entered ? "Using the time you entered." : "Using the server time when you confirm."} Earlier times than the current moment are audited with a reason.
+      </p>
+      {backdated ? (
+        <Field label="Reason for earlier return time (required)">
+          <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder="Why is the return being recorded earlier than now?" />
+        </Field>
+      ) : null}
       <Field label="Notes (optional)"><input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Damage check, accessories returned…" /></Field>
       {err ? <p className="form-error" role="alert">{err}</p> : null}
     </Modal>
@@ -267,6 +322,28 @@ export function AdminBookings() {
 
   const reload = () => { setOffset(0); setPages([]); setNonce((n) => n + 1); pingAlerts(); };
 
+  // Pop a toast the moment a rental on screen crosses its due time. Rentals
+  // already late when the page opens stay quiet here — the bell covers them.
+  const prevNow = useRef(Date.now());
+  const announced = useRef(new Set<string>());
+  useEffect(() => {
+    const id = setInterval(() => {
+      const now = Date.now();
+      const prev = prevNow.current;
+      prevNow.current = now;
+      for (const r of rentals.data ?? []) {
+        if (!r.expected_return_at || (r.status !== "active" && r.status !== "overdue")) continue;
+        const due = new Date(r.expected_return_at).getTime();
+        if (prev < due && due <= now && !announced.current.has(r.id)) {
+          announced.current.add(r.id);
+          toast(`${r.unit_code ?? "Unit"} · ${r.booking_ref ?? "rental"} hit its return time — timer is now counting overtime.`);
+          pingAlerts();
+        }
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [rentals.data, toast]);
+
   function loadMore() {
     if (!bookings.data?.hasMore) return;
     setPages((p) => [...p, bookings.data!.items]);
@@ -278,7 +355,7 @@ export function AdminBookings() {
     setBusy(b.id);
     try {
       await adminApi("admin_booking_update", { method: "POST", body: { id: b.id, status } });
-      toast(`${b.ref} → ${titleCase(status)}.${status === "cancelled" ? " Reserved console released." : ""}`);
+      toast(`${b.ref} → ${titleCase(status)}.${status === "cancelled" ? " Reserved console released — no payment is due." : ""}`);
       reload();
     } catch (e) { toast(e instanceof Error ? e.message : "Update failed.", "err"); }
     finally { setBusy(null); }
@@ -353,7 +430,11 @@ export function AdminBookings() {
                       </td>
                       <td className="mono">{fmtDay(b.start_date)}<div style={{ color: "var(--dim)", fontSize: ".78rem" }}>{fmtStamp(b.created_at)}</div></td>
                       <td className="mono">{fmtTZS(b.total)}</td>
-                      <td><Badge tone={PAYMENT_STATUS_TONE[b.payment_status]}>{titleCase(b.payment_status)}</Badge></td>
+                      <td>
+                        {b.status === "cancelled"
+                          ? <span className="hint">—</span>
+                          : <Badge tone={PAYMENT_STATUS_TONE[b.payment_status]}>{titleCase(b.payment_status)}</Badge>}
+                      </td>
                       <td><Badge tone={BOOKING_STATUS_TONE[b.status]}>{titleCase(b.status)}</Badge></td>
                       <td>
                         <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -362,7 +443,7 @@ export function AdminBookings() {
                           {b.status === "confirmed" && b.unit_code ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setActivateFor(b)}>Hand over</button> : null}
                           {b.status === "confirmed" && b.unit_code ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => setAssignFor(b)}>Change unit</button> : null}
                           {b.status === "pending" || b.status === "confirmed" ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => setStatus(b, "cancelled")}>Cancel</button> : null}
-                          <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => togglePaid(b)}>{b.payment_status === "paid" ? "Unpay" : "Mark paid"}</button>
+                          {b.status !== "cancelled" ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => togglePaid(b)}>{b.payment_status === "paid" ? "Unpay" : "Mark paid"}</button> : null}
                         </span>
                       </td>
                     </tr>

@@ -134,8 +134,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
         .catch(() => { /* badge is best-effort */ });
     };
     load();
+    const id = setInterval(load, 30000);
     window.addEventListener(ALERT_EVENT, load);
-    return () => { alive = false; window.removeEventListener(ALERT_EVENT, load); };
+    return () => { alive = false; clearInterval(id); window.removeEventListener(ALERT_EVENT, load); };
   }, []);
 
   const notices: Notice[] = [];
@@ -145,6 +146,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
     }
     if (stats.unpaid > 0) {
       notices.push({ id: "unpaid", title: `${stats.unpaid} unpaid booking${stats.unpaid === 1 ? "" : "s"}`, sub: "Commitments not yet settled", tone: "cyan", to: "/admin/payments" });
+    }
+    if (stats.rentals_overdue > 0) {
+      notices.push({ id: "overdue", title: `${stats.rentals_overdue} rental${stats.rentals_overdue === 1 ? "" : "s"} past due`, sub: "Timer hit zero — return or extend", tone: "red", to: "/admin/bookings" });
     }
     if (stats.incidents_open > 0) {
       notices.push({ id: "incidents", title: `${stats.incidents_open} open incident${stats.incidents_open === 1 ? "" : "s"}`, sub: "Damage, loss or late-return claims", tone: "red", to: "/admin/payments" });

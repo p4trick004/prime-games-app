@@ -249,8 +249,30 @@ export interface AdminStats {
   consoles_rented: number;
   consoles_maintenance: number;
   consoles_retired: number;
+  rentals_overdue: number;
   maintenance_open: number;
   games_total: number;
   games_available: number;
   incidents_open: number;
+  risk: RiskSummaryRow[];
+  refund_due: RefundDueItem[];
+  refund_liability: number;
+}
+
+export interface RiskSummaryRow {
+  customer_id: string;
+  name: string;
+  phone: string | null;
+  tier: string;
+  status: string;
+  credit_limit: number;
+  outstanding: number;
+  commitments: number;
+  aliases: number;
+}
+
+export interface RefundDueItem {
+  booking_id: string;
+  ref: string;
+  amount: number;
 }

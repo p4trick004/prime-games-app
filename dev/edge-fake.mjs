@@ -14,6 +14,7 @@ const TABLES = [
   "bookings", "booking_games", "rentals", "payments", "consoles", "games",
   "maintenance", "incidents", "kyc_documents", "kyc_audit", "profiles",
   "admin_settings", "console_accessories", "console_media",
+  "phone_verifications", "otp_events", "rental_return_audit",
 ];
 
 // Nullable unique columns only enforced when the value is non-null.
@@ -36,6 +37,9 @@ const UNIQUE = {
   console_media: [["id"], ["storage_path"]],
   profiles: [["id"]],
   admin_settings: [["id"]],
+  phone_verifications: [["id"]],
+  otp_events: [["id"]],
+  rental_return_audit: [["id"]],
 };
 
 const LIABILITY = ["damage", "loss", "theft", "late_return"];
@@ -68,11 +72,32 @@ export function createFakeSupabase() {
     return charges - credits;
   }
 
+  // 0022: identity group = member row + guest rows attached via 'linked' links.
+  function identityIds(customerId) {
+    const c = tables.customers.find((x) => x.id === customerId);
+    let auth = c?.auth_user_id ?? null;
+    if (!auth) {
+      const link = tables.customer_links
+        .filter((l) => l.customer_id === customerId && l.status === "linked")
+        .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+      auth = link?.auth_user_id ?? null;
+    }
+    if (!auth) return [customerId];
+    const ids = new Set([customerId]);
+    for (const row of tables.customers) if (row.auth_user_id === auth) ids.add(row.id);
+    for (const l of tables.customer_links) if (l.auth_user_id === auth && l.status === "linked") ids.add(l.customer_id);
+    return [...ids];
+  }
+
+  function groupOutstanding(customerId) {
+    return identityIds(customerId).reduce((s, id) => s + outstanding(id), 0);
+  }
+
   function assertCredit(customerId, additional = 0) {
     const c = tables.customers.find((x) => x.id === customerId);
     if (!c) throw err("P0002", "customer_not_found");
     if (c.customer_status !== "active") throw err("P0001", "customer_not_active");
-    const out = outstanding(customerId) + (additional ?? 0);
+    const out = groupOutstanding(customerId) + (additional ?? 0);
     if (out > c.credit_limit) throw err("P0001", `credit_limit_exceeded: outstanding=${out} credit_limit=${c.credit_limit}`);
   }
 
@@ -133,6 +158,9 @@ export function createFakeSupabase() {
     if (table === "games") { r.status ??= "available"; }
     if (table === "maintenance") { r.status ??= "open"; r.priority ??= "medium"; }
     if (table === "kyc_documents") { r.verification_status ??= "pending"; }
+    if (table === "phone_verifications") { r.attempts ??= 0; r.max_attempts ??= 5; r.consumed_at ??= null; }
+    if (table === "otp_events") { r.created_at ??= now(); }
+    if (table === "rental_return_audit") { r.recorded_at ??= now(); }
     return r;
   }
 
@@ -153,7 +181,8 @@ export function createFakeSupabase() {
       this.insertRow = null; this.updateFields = null; this.singleMode = null;
     }
     select(_cols, opts) { if (opts?.count === "exact") this.countExact = true; return this; }
-    eq(col, val) { this.filters.push([col, val]); return this; }
+    eq(col, val) { this.filters.push([col, val, "eq"]); return this; }
+    neq(col, val) { this.filters.push([col, val, "neq"]); return this; }
     in(col, vals) { this.inFilters.push([col, vals]); return this; }
     order(col, opts) { this.orders.push([col, opts?.ascending !== false]); return this; }
     range(a, b) { this.rangeSpec = [a, b]; return this; }
@@ -163,7 +192,7 @@ export function createFakeSupabase() {
     single() { this.singleMode = "single"; return this; }
     maybeSingle() { this.singleMode = "maybe"; return this; }
     matches(row) {
-      return this.filters.every(([c, v]) => row[c] === v)
+      return this.filters.every(([c, v, op]) => (op === "neq" ? row[c] !== v : row[c] === v))
         && this.inFilters.every(([c, vals]) => vals.includes(row[c]));
     }
     run() {
@@ -337,14 +366,24 @@ export function createFakeSupabase() {
     return updated;
   }
 
+  // 0021: idempotent return; server fee = floor(complete hours late) × 2000.
   function rpcReturn(a) {
     const rental = byId("rentals", a.p_rental_id);
     if (!rental) fail("P0002", "rental_not_found");
+    if (rental.status === "returned") return { ...rental };
     if (!["active", "overdue"].includes(rental.status)) fail("P0001", "rental_not_active");
     const actual = a.p_actual_return_at ?? now();
-    if (rental.start_at && Date.parse(actual) < Date.parse(rental.start_at)) fail("P0001", "invalid_input");
-    const fee = a.p_late_fee ?? rental.late_fee ?? 0;
-    if (!Number.isInteger(fee) || fee < 0) fail("P0001", "invalid_input");
+    const actualMs = Date.parse(actual);
+    if (Number.isNaN(actualMs) || actualMs > Date.now() + 120000) fail("P0001", "invalid_input");
+    if (rental.start_at && actualMs < Date.parse(rental.start_at)) fail("P0001", "invalid_input");
+    const reason = typeof a.p_backdate_reason === "string" ? a.p_backdate_reason.trim() : "";
+    const backdated = actualMs < Date.now() - 120000;
+    if (backdated && reason.length < 3) fail("P0001", "backdate_reason_required");
+    let fee = 0;
+    if (rental.expected_return_at) {
+      const lateMs = actualMs - Date.parse(rental.expected_return_at);
+      if (lateMs > 0) fee = Math.floor(lateMs / 3600000) * 2000;
+    }
     const condition = CONDITIONS.includes(a.p_condition_in) ? a.p_condition_in : null;
     const updated = upd("rentals", rental.id, {
       status: "returned", actual_return_at: actual, late_fee: fee,
@@ -352,9 +391,25 @@ export function createFakeSupabase() {
     });
     if (rental.console_id) {
       const con = byId("consoles", rental.console_id);
-      upd("consoles", rental.console_id, { status: "available", condition_grade: condition ?? con.condition_grade });
+      const inMaint = tables.maintenance.some((m) => m.console_id === rental.console_id && ["open", "in_progress"].includes(m.status));
+      upd("consoles", rental.console_id, { status: inMaint ? "maintenance" : "available", condition_grade: condition ?? con.condition_grade });
     }
-    upd("bookings", rental.booking_id, { status: "completed" });
+    if (rental.booking_id) upd("bookings", rental.booking_id, { status: "completed" });
+    if (backdated) {
+      ins("rental_return_audit", {
+        id: crypto.randomUUID(), rental_id: rental.id, entered_return_at: actual,
+        recorded_at: now(), actor: actorGuc, reason, late_fee: fee,
+      });
+    }
+    if (fee > 0 && !tables.payments.some((p) => p.rental_id === rental.id && p.kind === "late_fee" && p.status === "pending")) {
+      ins("payments", {
+        id: crypto.randomUUID(), ref: ledgerRef(), customer_id: rental.customer_id,
+        booking_id: rental.booking_id ?? null, rental_id: rental.id, amount: fee,
+        kind: "late_fee", method: "cash", status: "pending",
+        notes: "Late fee: complete hours past due (server-calculated on return)",
+        recorded_by: actorGuc,
+      });
+    }
     return updated;
   }
 
@@ -393,6 +448,7 @@ export function createFakeSupabase() {
     if (a.p_status == null && a.p_payment_status == null && a.p_notes == null && !a.p_clear_notes) fail("P0001", "invalid_input");
     const booking = byId("bookings", a.p_booking_id);
     if (!booking) fail("P0002", "booking_not_found");
+    if (a.p_payment_status === "paid" && (a.p_status ?? booking.status) === "cancelled") fail("P0001", "booking_cancelled");
     if (a.p_payment_status != null && a.p_payment_status !== booking.payment_status) {
       rpcSettle({ p_booking_id: booking.id }, a.p_payment_status === "paid" ? 1 : -1);
     }
@@ -467,7 +523,151 @@ export function createFakeSupabase() {
     unsettle_booking: (a) => rpcSettle(a, -1),
     admin_update_booking: rpcAdminUpdateBooking,
     admin_update_customer: rpcAdminUpdateCustomer,
+    start_phone_verification: rpcStartPhoneVerification,
+    verify_phone_otp: rpcVerifyPhoneOtp,
+    link_verified_phone: rpcLinkVerifiedPhone,
+    resolve_identity_conflict: rpcResolveIdentityConflict,
   };
+
+  // ---- 0022 OTP emulation ----
+  function rpcStartPhoneVerification(a) {
+    if (typeof a.p_phone !== "string" || !/^255[67][0-9]{8}$/.test(a.p_phone)) fail("P0001", "invalid_input");
+    if (!a.p_auth_user_id) fail("P0001", "unauthorized");
+    if (typeof a.p_otp_hash !== "string" || a.p_otp_hash.length < 32) fail("P0001", "invalid_input");
+    const cooldown = Number(a.p_cooldown_seconds ?? 60);
+    const maxPerHour = Number(a.p_max_per_hour ?? 5);
+    const sends = tables.otp_events.filter((e) => e.phone === a.p_phone && ["requested", "resent"].includes(e.event));
+    const last = sends.map((e) => e.created_at).sort().at(-1);
+    if (last && Date.parse(last) > Date.now() - Math.max(cooldown, 0) * 1000) fail("P0001", "otp_cooldown");
+    const hourAgo = Date.now() - 3600000;
+    if (sends.filter((e) => Date.parse(e.created_at) > hourAgo).length >= Math.max(maxPerHour, 1)) fail("P0001", "otp_rate_limited");
+    const authSends = tables.otp_events.filter((e) => e.auth_user_id === a.p_auth_user_id && ["requested", "resent"].includes(e.event) && Date.parse(e.created_at) > hourAgo);
+    if (authSends.length >= Math.max(maxPerHour, 1) * 2) fail("P0001", "otp_rate_limited");
+    for (const v of tables.phone_verifications) {
+      if (v.phone === a.p_phone && v.auth_user_id === a.p_auth_user_id && !v.consumed_at) v.consumed_at = now();
+    }
+    const resend = sends.length > 0;
+    const expires = new Date(Date.now() + Number(a.p_ttl_seconds ?? 300) * 1000).toISOString();
+    ins("phone_verifications", {
+      id: crypto.randomUUID(), phone: a.p_phone, auth_user_id: a.p_auth_user_id,
+      otp_hash: a.p_otp_hash, expires_at: expires, last_sent_at: now(),
+    });
+    ins("otp_events", {
+      id: crypto.randomUUID(), phone: a.p_phone, auth_user_id: a.p_auth_user_id,
+      event: resend ? "resent" : "requested",
+    });
+    return [{ verification_id: tables.phone_verifications.at(-1).id, expires_at: expires, resend }];
+  }
+
+  function activeVerification(phone, authUserId) {
+    return tables.phone_verifications
+      .filter((v) => v.phone === phone && v.auth_user_id === authUserId && !v.consumed_at)
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+  }
+
+  function rpcVerifyPhoneOtp(a) {
+    if (!a.p_phone || !a.p_auth_user_id || !a.p_otp_hash) fail("P0001", "invalid_input");
+    const row = activeVerification(a.p_phone, a.p_auth_user_id);
+    if (!row) return { status: "not_found" };
+    if (Date.parse(row.expires_at) <= Date.now()) {
+      row.consumed_at = now();
+      ins("otp_events", { id: crypto.randomUUID(), phone: a.p_phone, auth_user_id: a.p_auth_user_id, event: "expired" });
+      return { status: "expired" };
+    }
+    if (row.attempts >= row.max_attempts) {
+      row.consumed_at = now();
+      ins("otp_events", { id: crypto.randomUUID(), phone: a.p_phone, auth_user_id: a.p_auth_user_id, event: "locked" });
+      return { status: "locked" };
+    }
+    if (row.otp_hash !== a.p_otp_hash) {
+      row.attempts += 1;
+      if (row.attempts >= row.max_attempts) row.consumed_at = now();
+      ins("otp_events", { id: crypto.randomUUID(), phone: a.p_phone, auth_user_id: a.p_auth_user_id, event: "failed" });
+      return { status: "invalid", attempts_left: Math.max(row.max_attempts - row.attempts, 0) };
+    }
+    row.consumed_at = now();
+    ins("otp_events", { id: crypto.randomUUID(), phone: a.p_phone, auth_user_id: a.p_auth_user_id, event: "verified" });
+    return { status: "ok", verification_id: row.id, expires_at: row.expires_at };
+  }
+
+  function rpcLinkVerifiedPhone(a) {
+    const member = tables.customers.find((c) => c.auth_user_id === a.p_auth_user_id);
+    if (!member) fail("P0002", "customer_not_found");
+    if (tables.customers.some((c) => c.phone === a.p_phone && c.phone_verified_at
+      && (!c.auth_user_id || c.auth_user_id !== a.p_auth_user_id))) {
+      fail("P0001", "phone_already_verified");
+    }
+    if (member.phone !== a.p_phone) {
+      if (member.phone_verified_at) fail("P0001", "phone_conflict");
+      const oldRow = { ...member };
+      member.phone = a.p_phone;
+      auditCustomer(oldRow, member);
+    }
+    if (!member.phone_verified_at) member.phone_verified_at = now();
+    member.updated_at = now();
+
+    const guests = tables.customers.filter((c) => c.auth_user_id === null && c.phone === a.p_phone && c.id !== member.id);
+    if (guests.length === 0) return [{ linked_customer_ids: [], conflict_count: 0 }];
+    const names = new Set(guests.map((g) => g.full_name));
+    if (names.size > 1) {
+      let conflicts = 0;
+      for (const g of guests) {
+        const existing = tables.customer_links.find((l) => l.customer_id === g.id && l.auth_user_id === a.p_auth_user_id && ["linked", "conflict"].includes(l.status));
+        if (!existing) {
+          ins("customer_links", {
+            id: crypto.randomUUID(), customer_id: g.id, auth_user_id: a.p_auth_user_id,
+            link_method: "otp", verified: true, evidence: `otp:${a.p_verification_id}`,
+            status: "conflict", resolved_at: now(),
+          });
+        }
+        conflicts += 1;
+      }
+      return [{ linked_customer_ids: [], conflict_count: conflicts }];
+    }
+    const linked = [];
+    for (const g of guests) {
+      if (!tables.customer_links.some((l) => l.customer_id === g.id && l.auth_user_id === a.p_auth_user_id && l.status === "linked")) {
+        ins("customer_links", {
+          id: crypto.randomUUID(), customer_id: g.id, auth_user_id: a.p_auth_user_id,
+          link_method: "otp", verified: true, evidence: `otp:${a.p_verification_id}`,
+          status: "linked", resolved_at: now(),
+        });
+      }
+      linked.push(g.id);
+    }
+    return [{ linked_customer_ids: linked, conflict_count: 0 }];
+  }
+
+  function rpcResolveIdentityConflict(a) {
+    if (!["link", "reject"].includes(a.p_action)) fail("P0001", "invalid_input");
+    const link = tables.customer_links.find((l) => l.id === a.p_link_id);
+    if (!link) fail("P0002", "link_not_found");
+    if (link.status !== "conflict") fail("P0001", "link_not_conflict");
+    link.status = a.p_action === "link" ? "linked" : "rejected";
+    link.resolved_at = now();
+    return { ...link };
+  }
+
+  function rpcRiskSummary() {
+    const seen = new Set();
+    const out = [];
+    for (const c of tables.customers) {
+      const ids = identityIds(c.id);
+      const anchor = ids.find((id) => tables.customers.find((x) => x.id === id)?.auth_user_id) ?? ids.slice().sort()[0];
+      if (seen.has(anchor)) continue;
+      seen.add(anchor);
+      const a = tables.customers.find((x) => x.id === anchor);
+      out.push({
+        customer_id: anchor, full_name: a.full_name, phone: a.phone,
+        customer_tier: a.customer_tier, customer_status: a.customer_status,
+        credit_limit: a.credit_limit,
+        outstanding: ids.reduce((s, id) => s + outstanding(id), 0),
+        commitments: ids.reduce((s, id) => s + tables.bookings.filter((b) => b.customer_id === id && ["pending", "confirmed"].includes(b.status)).reduce((x, b) => x + (b.total ?? 0), 0), 0),
+        alias_count: ids.length,
+      });
+    }
+    return out.sort((x, y) => y.outstanding - x.outstanding || String(x.full_name).localeCompare(String(y.full_name)));
+  }
 
   const supabase = {
     from(table) {
@@ -495,6 +695,12 @@ export function createFakeSupabase() {
           return { data: tables.bookings.filter((b) => b.customer_id === args.p_customer_id && ["pending", "confirmed"].includes(b.status)).reduce((s, b) => s + (b.total ?? 0), 0), error: null };
         }
         if (fn === "customer_outstanding") return { data: outstanding(args.p_customer_id), error: null };
+        if (fn === "customer_identity_ids") return { data: identityIds(args.p_customer_id), error: null };
+        if (fn === "customer_group_outstanding") return { data: groupOutstanding(args.p_customer_id), error: null };
+        if (fn === "customer_group_commitments") {
+          return { data: identityIds(args.p_customer_id).reduce((s, id) => s + tables.bookings.filter((b) => b.customer_id === id && ["pending", "confirmed"].includes(b.status)).reduce((x, b) => x + (b.total ?? 0), 0), 0), error: null };
+        }
+        if (fn === "customer_risk_summary") return { data: rpcRiskSummary(), error: null };
         if (fn === "assert_credit_available") { assertCredit(args.p_customer_id, args.p_additional_charge ?? 0); return { data: null, error: null }; }
         if (fn === "link_customer_auth") {
           const { p_customer_id, p_auth_user_id, p_method, p_evidence } = args;

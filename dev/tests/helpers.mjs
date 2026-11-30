@@ -17,6 +17,13 @@ export function setup(overrides = {}) {
   const values = {
     ADMIN_PASSWORD, CORS_ORIGINS: ORIGIN,
     TRACKER_API_URL: TRACKER_STUB_URL, TRACKER_API_KEY: "test-tracker-key",
+    WHATSAPP_ACCESS_TOKEN: "test-whatsapp-token",
+    WHATSAPP_PHONE_NUMBER_ID: "test-phone-number-id",
+    WHATSAPP_GRAPH_VERSION: "v21.0",
+    WHATSAPP_OTP_TEMPLATE_NAME: "primegames_otp",
+    WHATSAPP_OTP_TEMPLATE_LANG: "en_US",
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: "test-webhook-token",
+    OTP_HASH_PEPPER: "test-pepper-0123456789",
     ...overrides,
   };
   return { supabase, env: (n) => values[n] };
@@ -24,9 +31,10 @@ export function setup(overrides = {}) {
 
 // Serve the test JWKS through a fetch stub; `state.keys` can be swapped to
 // simulate signing-key rotation, `state.fetches` counts JWKS requests.
-// Also answers the tracker proxy URL so admin_console_location is exercised.
+// Also answers the tracker proxy URL so admin_console_location is exercised,
+// and captures WhatsApp Cloud API sends (state.whatsapp) for OTP tests.
 export function installJwksStub() {
-  const state = { fetches: 0, keys: null };
+  const state = { fetches: 0, keys: null, whatsapp: [] };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     if (String(input) === testJwksUrl()) {
@@ -38,6 +46,12 @@ export function installJwksStub() {
       return Response.json({
         data: { latitude: -6.7924, longitude: 39.2083, last_seen: "2026-11-29T10:00:00Z" },
       });
+    }
+    if (String(input).startsWith("https://graph.facebook.com/")) {
+      const body = JSON.parse(init?.body ?? "{}");
+      const code = body?.template?.components?.[0]?.parameters?.[0]?.text ?? null;
+      state.whatsapp.push({ to: body.to, code, url: String(input) });
+      return Response.json({ messages: [{ id: `wamid.test.${state.whatsapp.length}` }] });
     }
     return realFetch(input, init);
   };

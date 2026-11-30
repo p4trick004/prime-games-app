@@ -209,6 +209,20 @@ export function AdminCustomers() {
     } finally { setBusyId(null); }
   }
 
+  // Ambiguous identity groups (several names on one verified phone) are never
+  // merged automatically — an admin chooses to attach or keep the record apart.
+  async function resolveConflict(link: CustomerLink, action: "link" | "reject") {
+    if (busyId) return;
+    setBusyId(link.id);
+    try {
+      await adminApi("admin_link_resolve", { method: "POST", body: { link_id: link.id, action } });
+      toast(action === "link" ? `Attached ${link.customer_name}'s record after review.` : `Kept ${link.customer_name}'s record separate.`);
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Could not resolve the identity conflict.", "err");
+    } finally { setBusyId(null); }
+  }
+
   if (data.loading) return <div className="spinner" />;
   if (data.error) return <p className="form-error">{data.error}</p>;
 
@@ -283,31 +297,43 @@ export function AdminCustomers() {
           {(data.data?.links ?? []).length === 0 ? (
             <div className="empty"><strong>No {linkStatus} link requests</strong>Guest-history link requests appear here for verification.</div>
           ) : (
-            <div className="table-wrap">
-              <table className="data">
-                <thead><tr><th>Guest customer</th><th>Phone</th><th>Method</th><th>Evidence</th><th>Requested</th><th>Status</th><th></th></tr></thead>
-                <tbody>
-                  {data.data!.links.map((l) => (
-                    <tr key={l.id}>
-                      <td><strong>{l.customer_name}</strong></td>
-                      <td className="mono">{l.customer_phone ?? "—"}</td>
-                      <td>{titleCase(l.link_method)}</td>
-                      <td style={{ maxWidth: 260 }}>{l.evidence ?? "—"}</td>
-                      <td className="mono">{fmtStamp(l.created_at)}</td>
-                      <td><Badge tone={LINK_STATUS_TONE[l.status]}>{titleCase(l.status)}</Badge></td>
-                      <td>
-                        {l.status === "pending" ? (
-                          <span style={{ display: "flex", gap: 6 }}>
-                            <button className="btn btn-primary btn-sm" type="button" onClick={() => setDecision({ link: l, kind: "approve" })}>Approve</button>
-                            <button className="btn btn-ghost btn-sm" type="button" onClick={() => setDecision({ link: l, kind: "reject" })}>Reject</button>
-                          </span>
-                        ) : null}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <>
+              {linkStatus === "conflict" ? (
+                <p className="hint" style={{ margin: "0 0 8px" }}>
+                  Multiple names share one verified phone. Nothing was merged — attach only the records you have confirmed belong to the account holder.
+                </p>
+              ) : null}
+              <div className="table-wrap">
+                <table className="data">
+                  <thead><tr><th>Guest customer</th><th>Phone</th><th>Method</th><th>Evidence</th><th>Requested</th><th>Status</th><th></th></tr></thead>
+                  <tbody>
+                    {data.data!.links.map((l) => (
+                      <tr key={l.id}>
+                        <td><strong>{l.customer_name}</strong></td>
+                        <td className="mono">{l.customer_phone ?? "—"}</td>
+                        <td>{titleCase(l.link_method)}</td>
+                        <td style={{ maxWidth: 260 }}>{l.evidence ?? "—"}</td>
+                        <td className="mono">{fmtStamp(l.created_at)}</td>
+                        <td><Badge tone={LINK_STATUS_TONE[l.status]}>{titleCase(l.status)}</Badge></td>
+                        <td>
+                          {l.status === "pending" ? (
+                            <span style={{ display: "flex", gap: 6 }}>
+                              <button className="btn btn-primary btn-sm" type="button" onClick={() => setDecision({ link: l, kind: "approve" })}>Approve</button>
+                              <button className="btn btn-ghost btn-sm" type="button" onClick={() => setDecision({ link: l, kind: "reject" })}>Reject</button>
+                            </span>
+                          ) : l.status === "conflict" ? (
+                            <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                              <button className="btn btn-primary btn-sm" type="button" disabled={busyId === l.id} onClick={() => void resolveConflict(l, "link")}>Attach</button>
+                              <button className="btn btn-ghost btn-sm" type="button" disabled={busyId === l.id} onClick={() => void resolveConflict(l, "reject")}>Keep separate</button>
+                            </span>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </>
       ) : null}

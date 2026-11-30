@@ -80,18 +80,27 @@ export async function activateRental(supabase, input) {
   return { ok: true, rental: view };
 }
 
-// Mark a rental returned via the atomic return_rental RPC: frees the console,
-// completes the booking and records the late fee in one transaction.
+// Mark a rental returned via the atomic return_rental RPC (0021): the server
+// derives the late fee from expected_return_at, frees the console, completes the
+// booking and appends the late-fee ledger row in one transaction.
 export async function returnRental(supabase, input) {
+  const reason = typeof input.reason === "string" && input.reason.trim().length > 0
+    ? input.reason.trim() : null;
   const { data, error } = await supabase.rpc("return_rental", {
     p_rental_id: input.rental_id,
     p_actual_return_at: validIsoOrNull(input.actual_return_at),
-    p_late_fee: Number.isInteger(input.late_fee) && input.late_fee >= 0 ? input.late_fee : null,
     p_condition_in: CONSOLE_CONDITIONS.includes(input.condition_in) ? input.condition_in : null,
     p_notes: typeof input.notes === "string" ? input.notes : null,
+    p_backdate_reason: reason,
     p_actor: "admin",
   });
-  if (error) return rpcFailure(error, { rental_not_active: 409 });
+  if (error) {
+    return rpcFailure(error, {
+      rental_not_active: 409,
+      backdate_reason_required: 422,
+      invalid_input: 422,
+    });
+  }
   if (!data) return { error: "database_request_failed", status: 503 };
   const [view] = await mapRentals(supabase, [data]);
   return { ok: true, rental: view };

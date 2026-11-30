@@ -12,6 +12,7 @@ export interface CustomerRow {
   customer_tier: "basic" | "standard" | "premium";
   credit_limit: number;
   customer_status: "active" | "suspended" | "blacklisted";
+  phone_verified_at?: string | null;
   created_at: string;
 }
 
@@ -25,12 +26,16 @@ interface AuthMe {
   customer: CustomerRow | null;
   link_pending: boolean;
   id_defaults?: IdDefaults | null;
+  phone_verified?: boolean;
+  identity_count?: number;
 }
 
 interface CustomerCtx {
   customer: CustomerRow | null;
   idDefaults: IdDefaults | null;
   linkPending: boolean;
+  phoneVerified: boolean;
+  identityCount: number;
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
@@ -46,6 +51,8 @@ export function CustomerProvider({ children }: { children: ReactNode }) {
   const [customer, setCustomer] = useState<CustomerRow | null>(null);
   const [idDefaults, setIdDefaults] = useState<IdDefaults | null>(null);
   const [linkPending, setLinkPending] = useState(false);
+  const [phoneVerified, setPhoneVerified] = useState(false);
+  const [identityCount, setIdentityCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,6 +61,8 @@ export function CustomerProvider({ children }: { children: ReactNode }) {
       setCustomer(null);
       setIdDefaults(null);
       setLinkPending(false);
+      setPhoneVerified(false);
+      setIdentityCount(0);
       setError(null);
       return;
     }
@@ -70,6 +79,8 @@ export function CustomerProvider({ children }: { children: ReactNode }) {
       setCustomer(me.customer);
       setIdDefaults(me.id_defaults ?? null);
       setLinkPending(me.link_pending);
+      setPhoneVerified(Boolean(me.phone_verified));
+      setIdentityCount(me.identity_count ?? (me.customer ? 1 : 0));
     } catch (e) {
       setError(e instanceof Error ? e.message : "request_failed");
     } finally {
@@ -81,7 +92,7 @@ export function CustomerProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
-  const value = useMemo(() => ({ customer, idDefaults, linkPending, loading, error, refresh }), [customer, idDefaults, linkPending, loading, error, refresh]);
+  const value = useMemo(() => ({ customer, idDefaults, linkPending, phoneVerified, identityCount, loading, error, refresh }), [customer, idDefaults, linkPending, phoneVerified, identityCount, loading, error, refresh]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

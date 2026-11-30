@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { api, ApiError } from "../lib/api";
 import { STATUS_LABEL } from "../lib/bookings";
@@ -46,6 +46,17 @@ export function Track() {
   const [result, setResult] = useState<TrackResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  const r = result?.rental ?? null;
+  const late = Boolean(r && r.expected_return_at
+    && (r.status === "overdue" || new Date(r.expected_return_at).getTime() <= now));
+
+  useEffect(() => {
+    if (!r || !r.expected_return_at || (r.status !== "active" && r.status !== "overdue")) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [r]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -62,9 +73,6 @@ export function Track() {
       setBusy(false);
     }
   }
-
-  const rental = result?.rental ?? null;
-  const r = rental;
 
   return (
     <div className="auth-wrap track-wrap">
@@ -100,8 +108,8 @@ export function Track() {
 
             {r && (r.status === "active" || r.status === "overdue") && r.expected_return_at ? (
               <div className="rental-timer" style={{ marginTop: 16 }}>
-                <span className="mini-label">{r.status === "overdue" ? "Overdue by" : "Time remaining to return"}</span>
-                {r.status === "overdue" ? <Timer to={new Date(r.expected_return_at)} /> : <Countdown to={new Date(r.expected_return_at)} />}
+                <span className="mini-label">{late ? "Overdue by" : "Time remaining to return"}</span>
+                {late ? <Timer to={new Date(r.expected_return_at)} /> : <Countdown to={new Date(r.expected_return_at)} />}
               </div>
             ) : null}
 
@@ -117,8 +125,26 @@ export function Track() {
                 <dd className="mono gold">{fmtStamp(r.expected_return_at)}</dd>
                 {r.actual_return_at ? (<><dt>Returned</dt><dd className="mono">{fmtStamp(r.actual_return_at)}</dd></>) : null}
                 <dt>Payment</dt>
-                <dd><Badge tone={result.booking.payment_status === "paid" ? "green" : "gold"}>{result.booking.payment_status === "paid" ? "PAID" : "PAYMENT DUE"}</Badge></dd>
+                <dd>
+                  {result.booking.status === "cancelled" ? (
+                    <Badge tone="gray">CANCELLED — nothing due</Badge>
+                  ) : (
+                    <Badge tone={result.booking.payment_status === "paid" ? "green" : "gold"}>
+                      {result.booking.payment_status === "paid" ? "PAID" : "PAYMENT DUE"}
+                    </Badge>
+                  )}
+                </dd>
               </dl>
+            ) : result.booking.status === "cancelled" ? (
+              <>
+                <dl className="kv" style={{ marginTop: 12 }}>
+                  <dt>Payment</dt>
+                  <dd><Badge tone="gray">CANCELLED — nothing due</Badge></dd>
+                </dl>
+                <p className="records-note" style={{ marginTop: 14 }}>
+                  This booking was cancelled — no console is out and nothing is due.
+                </p>
+              </>
             ) : (
               <p className="records-note" style={{ marginTop: 14 }}>
                 No console has been handed over yet. The timer starts at handover — we confirm and deliver first.

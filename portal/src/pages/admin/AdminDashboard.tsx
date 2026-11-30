@@ -74,8 +74,10 @@ export function AdminDashboard() {
     }));
 
     const buckets = { current: 0, overdue: 0, critical: 0 };
+    let commitmentsTotal = 0;
     for (const b of d.bookings) {
-      if (b.payment_status !== "unpaid") continue;
+      if (b.payment_status !== "unpaid" || (b.status !== "pending" && b.status !== "confirmed")) continue;
+      commitmentsTotal += b.total;
       const a = ageDays(b.created_at);
       if (a <= 7) buckets.current += b.total;
       else if (a <= 30) buckets.overdue += b.total;
@@ -87,23 +89,27 @@ export function AdminDashboard() {
     const returns = d.bookings.filter((b) => b.status === "delivered" && addDays(b.start_date, b.days) === today).length;
     const approvals = d.stats.pending;
 
-    const byCustomer = new Map<string, { sum: number; maxAge: number }>();
-    for (const b of d.bookings) {
-      if (b.payment_status !== "unpaid") continue;
-      const cur = byCustomer.get(b.customer_name) ?? { sum: 0, maxAge: 0 };
-      cur.sum += b.total;
-      cur.maxAge = Math.max(cur.maxAge, ageDays(b.created_at));
-      byCustomer.set(b.customer_name, cur);
-    }
+    // Financial risk is ledger-derived server-side (groups guest identities):
+    // outstanding is money already incurred, commitments are unpaid future bookings.
     const risk: { name: string; reason: string; state: string; tone: Tone }[] = [];
-    for (const [name, v] of byCustomer) {
-      risk.push({ name, reason: `Unpaid bookings: ${fmtTZS(v.sum)}`, state: v.maxAge > 7 ? "HIGH" : "MEDIUM", tone: v.maxAge > 7 ? "red" : "gold" });
+    for (const r of d.stats.risk ?? []) {
+      if (r.outstanding <= 0 && r.commitments <= 0) continue;
+      const debt = r.outstanding > 0;
+      const overLimit = debt && r.credit_limit > 0 && r.outstanding > r.credit_limit;
+      const reason = debt
+        ? `Outstanding ${fmtTZS(r.outstanding)}${r.commitments > 0 ? ` · ${fmtTZS(r.commitments)} upcoming` : ""}`
+        : `Unpaid bookings ${fmtTZS(r.commitments)}`;
+      const state = !debt ? "WATCH" : r.tier !== "premium" || overLimit ? "CRITICAL" : "MEDIUM";
+      const tone: Tone = !debt ? "gray" : r.tier !== "premium" || overLimit ? "red" : "gold";
+      const suffix = r.aliases > 1 ? ` · ${r.aliases} identities` : "";
+      risk.push({ name: `${r.name}${suffix}`, reason, state, tone });
     }
     for (const inc of d.incidents) {
       if (inc.status === "resolved" || inc.status === "waived") continue;
       risk.push({ name: inc.customer_name, reason: `${titleCase(inc.kind)} incident`, state: inc.severity.toUpperCase(), tone: inc.severity === "critical" || inc.severity === "high" ? "red" : inc.severity === "medium" ? "gold" : "cyan" });
     }
-    risk.sort((a, b) => (a.tone === "red" ? -1 : 1) - (b.tone === "red" ? -1 : 1));
+    const rank = (t: Tone) => (t === "red" ? 0 : t === "gold" ? 1 : 2);
+    risk.sort((a, b) => rank(a.tone) - rank(b.tone));
 
     const feed = [
       ...d.bookings.map((b) => ({ at: b.created_at, title: `New Booking ${b.ref}`, sub: `${b.customer_name} · ${fmtTZS(b.total)}`, tone: "cyan" as Tone })),
@@ -111,7 +117,7 @@ export function AdminDashboard() {
       ...d.maint.map((m) => ({ at: m.opened_at, title: `Maintenance ${m.unit_code}`, sub: m.issue, tone: "gold" as Tone })),
     ].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 6);
 
-    return { revenueByMonth, buckets, pickups, returns, approvals, risk: risk.slice(0, 5), feed };
+    return { revenueByMonth, buckets, commitmentsTotal, pickups, returns, approvals, risk: risk.slice(0, 6), feed };
   }, [d]);
 
   if (dash.loading) return <div className="spinner" />;
@@ -154,7 +160,7 @@ export function AdminDashboard() {
           <div className="adm-section" style={{ margin: "0 0 12px" }}>
             <div><h2>Unpaid Bookings (Commitments)</h2><span className="hint">Future bookings by age — not debt until incurred</span></div>
           </div>
-          <div style={{ font: "700 1.6rem var(--font-mono)", color: "var(--gold)", marginBottom: 4 }}>{fmtTZS(s.outstanding)}</div>
+          <div style={{ font: "700 1.6rem var(--font-mono)", color: "var(--gold)", marginBottom: 4 }}>{fmtTZS(derived.commitmentsTotal)}</div>
           <div className="aging" style={{ marginTop: 14 }}>
             {([["Current (1-7 days)", derived.buckets.current, "var(--cyan)"], ["Overdue (8-30 days)", derived.buckets.overdue, "var(--gold)"], ["Critical (31+ days)", derived.buckets.critical, "var(--red)"]] as const).map(([label, amt, color]) => (
               <div className="row" key={label}>
@@ -173,7 +179,7 @@ export function AdminDashboard() {
             <div><h2>Customer Risk Registry</h2><span className="hint">Unpaid booking commitments and open incidents</span></div>
           </div>
           {derived.risk.length === 0 ? (
-            <div className="empty"><strong>No active risk</strong>No unpaid bookings or open incidents right now.</div>
+            <div className="empty"><strong>No active risk</strong>No outstanding balances, unpaid bookings or open incidents right now.</div>
           ) : (
             <div className="table-wrap" style={{ border: 0 }}>
               <table className="data" style={{ minWidth: 0 }}>
@@ -190,6 +196,15 @@ export function AdminDashboard() {
               </table>
             </div>
           )}
+          {(s.refund_liability ?? 0) > 0 ? (
+            <div className="banner warn" style={{ marginTop: 14 }}>
+              <span className="ico">!</span>
+              <p className="grow">
+                <strong>Refund liability {fmtTZS(s.refund_liability)}.</strong>{" "}
+                Payments received against {(s.refund_due ?? []).length} cancelled booking{(s.refund_due ?? []).length === 1 ? "" : "s"} need investigation — settled money is not cancelled debt.
+              </p>
+            </div>
+          ) : null}
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>

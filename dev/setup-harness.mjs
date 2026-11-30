@@ -61,7 +61,7 @@ const upRes = await fetch(`${ORIGIN}/storage/v1/object/upload/sign/${up.bucket}/
 if (!upRes.ok) throw new Error(`upload -> ${upRes.status}`);
 await call("kyc_register", { customer: amina.access_token, body: { storage_path: up.storage_path, doc_type: "nida", mime_type: "image/png", file_name: "kyc-test.png", size_bytes: png.length } });
 console.log("amina KYC: submitted + document uploaded privately");
-const aminaBooking = await call("create_booking", { customer: amina.access_token, body: { ...bookingBase, zone: "goba", name: "Amina Test", phone: "0712345678", address: "Test Street 1, Goba (harness)", id_number: "19900101-00001-00001-01", start_date: "2026-11-18", start_time: "10:00" } });
+const aminaBooking = await call("create_booking", { customer: amina.access_token, body: { ...bookingBase, zone: "goba", name: "Amina Test", phone: "0712345678", address: "Test Street 1, Goba (harness)", id_number: "19900101-00001-00001-01", start_date: "2026-12-02", start_time: "10:00" } });
 console.log("amina booking:", JSON.stringify(aminaBooking).slice(0, 120));
 
 const baraka = await signup("baraka@test.primegames.local", "TestPass456!", "Baraka Member", "0755123456");

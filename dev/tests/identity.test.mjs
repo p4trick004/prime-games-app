@@ -1,0 +1,347 @@
+// Phase 5 identity: WhatsApp OTP correctness and non-destructive linking
+// (Flow A guest booking -> member account, Flow B register -> historical link).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { resetJwksCache } from "../../supabase/functions/app/lib/auth.mjs";
+import { mintToken } from "../test-auth.mjs";
+import { setup, installJwksStub, call, adminToken, seed, bookingFields } from "./helpers.mjs";
+
+const jwks = installJwksStub();
+
+const PHONE = "0713000111";
+const PHONE_E164 = "255713000111";
+
+async function seedMember(ctx, { userId, phone = null, verified = null, name = "Verified Member", tier = "standard" } = {}) {
+  const id = crypto.randomUUID();
+  await seed(ctx, "customers", {
+    id, auth_user_id: userId, full_name: name, phone, phone_verified_at: verified,
+    customer_tier: tier, credit_limit: 0, customer_status: "active",
+  });
+  return id;
+}
+
+async function seedGuest(ctx, { phone = PHONE_E164, name = "Guest History", tier = "basic" } = {}) {
+  const id = crypto.randomUUID();
+  await seed(ctx, "customers", {
+    id, auth_user_id: null, full_name: name, phone, customer_tier: tier, credit_limit: 0, customer_status: "active",
+  });
+  return id;
+}
+
+async function startOtp(ctx, token, phone = PHONE) {
+  const before = jwks.whatsapp.length;
+  const res = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone } });
+  const msg = jwks.whatsapp.slice(before).find((m) => m.to === PHONE_E164 || m.to === phone);
+  return { res, code: msg?.code ?? null };
+}
+
+async function verify(ctx, token, code, phone = PHONE) {
+  return call(ctx, "otp_verify", { method: "POST", customer: token, body: { phone, code } });
+}
+
+async function fullVerify(ctx, token, phone = PHONE) {
+  const { res, code } = await startOtp(ctx, token, phone);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.ok(code, "the OTP reached the WhatsApp provider");
+  return verify(ctx, token, code, phone);
+}
+
+const linkedRows = (ctx, authUserId) => ctx.supabase._tables.customer_links
+  .filter((l) => l.auth_user_id === authUserId && l.status === "linked");
+
+test("Flow A: guest booking attaches to the account after OTP verification", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  const memberId = await seedMember(ctx, { userId });
+  const guestId = await seedGuest(ctx);
+  const booking = await seed(ctx, "bookings", bookingFields(guestId, { status: "confirmed" }));
+  const token = await mintToken({ sub: userId });
+
+  const before = await call(ctx, "my_bookings", { customer: token });
+  assert.equal(before.body.items.length, 0, "history is invisible before verification");
+
+  const res = await fullVerify(ctx, token);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.verified, true);
+  assert.deepEqual(res.body.linked_customer_ids, [guestId]);
+
+  const after = await call(ctx, "my_bookings", { customer: token });
+  assert.ok(after.body.items.some((b) => b.id === booking.id));
+  assert.equal(ctx.supabase._tables.bookings.find((b) => b.id === booking.id).customer_id, guestId, "booking row keeps its identity");
+  assert.ok(ctx.supabase._tables.customers.some((c) => c.id === memberId));
+  assert.ok(ctx.supabase._tables.customers.some((c) => c.id === guestId), "guest row is preserved, not merged");
+});
+
+test("Flow A: correct OTP writes an auditable linked relationship", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const guestId = await seedGuest(ctx);
+  const token = await mintToken({ sub: userId });
+  const res = await fullVerify(ctx, token);
+  assert.equal(res.status, 200);
+  const links = linkedRows(ctx, userId);
+  assert.equal(links.length, 1);
+  assert.equal(links[0].customer_id, guestId);
+  assert.equal(links[0].link_method, "otp");
+  assert.ok(links[0].verified);
+  assert.match(links[0].evidence, /^otp:/);
+});
+
+test("OTP: a wrong code is rejected and nothing is linked", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const guestId = await seedGuest(ctx);
+  const token = await mintToken({ sub: userId });
+  const { res } = await startOtp(ctx, token);
+  assert.equal(res.status, 200);
+  const wrong = await verify(ctx, token, "000000");
+  assert.equal(wrong.status, 400);
+  assert.equal(wrong.body.error, "otp_invalid");
+  assert.equal(linkedRows(ctx, userId).length, 0);
+  const mine = await call(ctx, "my_bookings", { customer: token });
+  assert.equal(mine.body.items.length, 0, `guest ${guestId} stays unattached`);
+});
+
+test("OTP: an expired code is rejected", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const token = await mintToken({ sub: userId });
+  const { res, code } = await startOtp(ctx, token);
+  assert.equal(res.status, 200);
+  const row = ctx.supabase._tables.phone_verifications.find((v) => v.phone === PHONE_E164 && !v.consumed_at);
+  row.expires_at = new Date(Date.now() - 1000).toISOString();
+  const out = await verify(ctx, token, code);
+  assert.equal(out.status, 400);
+  assert.equal(out.body.error, "otp_expired");
+  assert.ok(row.consumed_at, "expired codes are invalidated");
+});
+
+test("OTP: a used code cannot be replayed", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const token = await mintToken({ sub: userId });
+  const { res, code } = await startOtp(ctx, token);
+  assert.equal(res.status, 200);
+  assert.equal((await verify(ctx, token, code)).status, 200);
+  const replay = await verify(ctx, token, code);
+  assert.equal(replay.status, 400);
+  assert.equal(replay.body.error, "otp_not_found");
+});
+
+test("OTP: five wrong attempts invalidate the code", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const token = await mintToken({ sub: userId });
+  const { res } = await startOtp(ctx, token);
+  assert.equal(res.status, 200);
+  for (let i = 0; i < 5; i += 1) {
+    const out = await verify(ctx, token, "999999");
+    assert.equal(out.status, 400, `attempt ${i + 1}`);
+  }
+  const row = ctx.supabase._tables.phone_verifications.find((v) => v.phone === PHONE_E164);
+  assert.equal(row.attempts, 5);
+  assert.ok(row.consumed_at, "the code is burned at the attempt limit");
+});
+
+test("OTP: resend cooldown is enforced", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const token = await mintToken({ sub: userId });
+  const first = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone: PHONE } });
+  assert.equal(first.status, 200);
+  const second = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone: PHONE } });
+  assert.equal(second.status, 429);
+  assert.equal(second.body.error, "otp_cooldown");
+});
+
+test("OTP: hourly rate limit is enforced per phone", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const token = await mintToken({ sub: userId });
+  for (let i = 0; i < 5; i += 1) {
+    const res = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone: PHONE } });
+    assert.equal(res.status, 200, `send ${i + 1}`);
+    for (const e of ctx.supabase._tables.otp_events) {
+      if (e.phone === PHONE_E164 && ["requested", "resent"].includes(e.event)) {
+        e.created_at = new Date(Date.now() - 70000).toISOString();
+      }
+    }
+  }
+  const limited = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone: PHONE } });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.body.error, "otp_rate_limited");
+});
+
+test("Flow B: registration after guest bookings links all historical bookings", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  const guestId = await seedGuest(ctx);
+  const b1 = await seed(ctx, "bookings", bookingFields(guestId, { status: "completed" }));
+  const b2 = await seed(ctx, "bookings", bookingFields(guestId, { status: "delivered" }));
+  const token = await mintToken({ sub: userId });
+  const customersBefore = ctx.supabase._tables.customers.length;
+
+  const res = await fullVerify(ctx, token);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(ctx.supabase._tables.customers.length, customersBefore, "no duplicate identity is created");
+
+  const mine = await call(ctx, "my_bookings", { customer: token });
+  assert.deepEqual(mine.body.items.map((b) => b.id).sort(), [b1.id, b2.id].sort());
+  const me = await call(ctx, "auth_me", { customer: token });
+  assert.equal(me.body.phone_verified, true);
+  assert.ok(me.body.identity_count >= 1);
+});
+
+test("Flow B: rentals and payments from the guest history become visible", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  const guestId = await seedGuest(ctx);
+  const booking = await seed(ctx, "bookings", bookingFields(guestId, { status: "completed" }));
+  const rental = await seed(ctx, "rentals", {
+    id: crypto.randomUUID(), customer_id: guestId, booking_id: booking.id, console_id: null,
+    status: "returned", start_at: new Date(Date.now() - 7200000).toISOString(),
+    expected_return_at: new Date(Date.now() - 3600000).toISOString(),
+    actual_return_at: new Date(Date.now() - 1800000).toISOString(), late_fee: 2000,
+  });
+  const payment = await seed(ctx, "payments", {
+    id: crypto.randomUUID(), ref: `TXN-${crypto.randomUUID().slice(0, 6)}`, customer_id: guestId,
+    booking_id: booking.id, amount: 31000, kind: "rental", method: "mpesa", status: "settled",
+  });
+  const token = await mintToken({ sub: userId });
+  assert.equal((await fullVerify(ctx, token)).status, 200);
+
+  const rentals = await call(ctx, "my_rentals", { customer: token });
+  assert.ok(rentals.body.items.some((r) => r.id === rental.id));
+  const payments = await call(ctx, "my_payments", { customer: token });
+  assert.ok(payments.body.items.some((p) => p.id === payment.id));
+});
+
+test("linking is idempotent: verifying twice creates no extra identity or link", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const guestId = await seedGuest(ctx);
+  const token = await mintToken({ sub: userId });
+  assert.equal((await fullVerify(ctx, token)).status, 200);
+  // Clear cooldown to allow a second code, then verify again.
+  for (const e of ctx.supabase._tables.otp_events) e.created_at = new Date(Date.now() - 70000).toISOString();
+  assert.equal((await fullVerify(ctx, token)).status, 200);
+  assert.equal(linkedRows(ctx, userId).length, 1);
+  assert.equal(ctx.supabase._tables.customers.filter((c) => c.phone === PHONE_E164).length, 2);
+  assert.ok(ctx.supabase._tables.customers.some((c) => c.id === guestId));
+});
+
+test("phone match alone never links: no history before verification", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId, phone: PHONE_E164 });
+  const guestId = await seedGuest(ctx);
+  const booking = await seed(ctx, "bookings", bookingFields(guestId, { status: "completed" }));
+  const token = await mintToken({ sub: userId });
+  const mine = await call(ctx, "my_bookings", { customer: token });
+  assert.equal(mine.body.items.length, 0);
+  assert.equal(linkedRows(ctx, userId).length, 0);
+  // Starting an OTP does not disclose or attach anything either.
+  await startOtp(ctx, token);
+  assert.equal((await call(ctx, "my_bookings", { customer: token })).body.items.length, 0);
+  assert.equal(linkedRows(ctx, userId).length, 0);
+  assert.ok(ctx.supabase._tables.bookings.some((b) => b.id === booking.id));
+});
+
+test("a phone verified by another account cannot be claimed", async () => {
+  const ctx = setup(); resetJwksCache();
+  const ownerId = crypto.randomUUID();
+  await seedMember(ctx, { userId: ownerId, phone: PHONE_E164, verified: new Date().toISOString(), name: "Real Owner" });
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId, name: "Pretender" });
+  const token = await mintToken({ sub: userId });
+  const res = await fullVerify(ctx, token);
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, "phone_already_verified");
+  assert.equal(linkedRows(ctx, userId).length, 0);
+});
+
+test("ambiguous guests (different names, one phone) are flagged, not merged", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const g1 = await seedGuest(ctx, { name: "Alpha Name" });
+  const g2 = await seedGuest(ctx, { name: "Beta Name" });
+  const token = await mintToken({ sub: userId });
+  const res = await fullVerify(ctx, token);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.needs_review, true);
+  assert.deepEqual(res.body.linked_customer_ids, []);
+  const conflicts = ctx.supabase._tables.customer_links.filter((l) => l.auth_user_id === userId && l.status === "conflict");
+  assert.equal(conflicts.length, 2);
+  assert.equal(linkedRows(ctx, userId).length, 0);
+  assert.ok(ctx.supabase._tables.customers.some((c) => c.id === g1));
+  assert.ok(ctx.supabase._tables.customers.some((c) => c.id === g2));
+});
+
+test("manual review: an admin resolves a conflict link", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  await seedGuest(ctx, { name: "Alpha Name" });
+  await seedGuest(ctx, { name: "Beta Name" });
+  const token = await mintToken({ sub: userId });
+  const res = await fullVerify(ctx, token);
+  assert.equal(res.body.needs_review, true);
+  const token2 = await adminToken(ctx);
+  const conflict = ctx.supabase._tables.customer_links.find((l) => l.auth_user_id === userId && l.status === "conflict");
+  const out = await call(ctx, "admin_link_resolve", {
+    method: "POST", admin: token2, body: { link_id: conflict.id, action: "link" },
+  });
+  assert.equal(out.status, 200, JSON.stringify(out.body));
+  assert.equal(out.body.item.status, "linked");
+});
+
+test("history is preserved: ids, payments and the guest identity stay intact", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const guestId = await seedGuest(ctx);
+  const booking = await seed(ctx, "bookings", bookingFields(guestId, { status: "completed" }));
+  const payment = await seed(ctx, "payments", {
+    id: crypto.randomUUID(), ref: `TXN-${crypto.randomUUID().slice(0, 6)}`, customer_id: guestId,
+    booking_id: booking.id, amount: 31000, kind: "rental", method: "cash", status: "settled",
+  });
+  const token = await mintToken({ sub: userId });
+  assert.equal((await fullVerify(ctx, token)).status, 200);
+  assert.equal(ctx.supabase._tables.bookings.find((b) => b.id === booking.id).customer_id, guestId);
+  assert.equal(ctx.supabase._tables.payments.find((p) => p.id === payment.id).customer_id, guestId);
+  assert.ok(ctx.supabase._tables.customers.some((c) => c.id === guestId));
+  const group = await ctx.supabase.rpc("customer_group_outstanding", { p_customer_id: guestId });
+  assert.equal(group.data, 0, "31000 charge - 31000 receipt nets to zero across the group");
+});
+
+test("unauthenticated callers are blocked and OTPs are never returned or stored raw", async () => {
+  const ctx = setup(); resetJwksCache();
+  assert.equal((await call(ctx, "otp_start", { method: "POST", body: { phone: PHONE } })).status, 401);
+  assert.equal((await call(ctx, "otp_verify", { method: "POST", body: { phone: PHONE, code: "123456" } })).status, 401);
+
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const token = await mintToken({ sub: userId });
+  const { res, code } = await startOtp(ctx, token);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.code, undefined);
+  assert.equal(JSON.stringify(res.body).includes(code), false, "the code is not echoed in the response");
+  const row = ctx.supabase._tables.phone_verifications.find((v) => v.phone === PHONE_E164);
+  assert.notEqual(row.otp_hash, code);
+  assert.equal(row.otp_hash.length, 64, "only a SHA-256 digest is stored");
+
+  const hook = await call(ctx, "whatsapp_webhook", {
+    origin: null,
+    params: { "hub.mode": "subscribe", "hub.verify_token": "test-webhook-token", "hub.challenge": "challenge-ok" },
+  });
+  assert.equal(hook.status, 200);
+});

@@ -26,7 +26,7 @@ function pkgName(key: string | null | undefined): string {
 
 export function Dashboard() {
   const { profile } = useAuth();
-  const { customer, linkPending, refresh: refreshCustomer } = useCustomer();
+  const { customer, linkPending, phoneVerified, refresh: refreshCustomer } = useCustomer();
   const { bookings, error: bookingsError, reload: reloadBookings } = useMyBookings();
   const { rentals, error: rentalsError, reload: reloadRentals } = useMyRentals();
   const { payments, outstanding, error: paymentsError, reload: reloadPayments } = useMyPayments();
@@ -45,6 +45,15 @@ export function Dashboard() {
   function afterBooked() {
     void Promise.all([reloadBookings(), reloadRentals(), reloadPayments(), refreshCustomer()]);
   }
+
+  // A single tick drives the zero crossing: at due time the card switches from
+  // "time remaining" to counting overtime, even before the overdue sweep runs.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!rentals || !rentals.some((r) => r.status === "active" || r.status === "overdue")) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [rentals]);
 
   if (!bookings || !rentals || !payments) return <Spinner />;
 
@@ -83,7 +92,8 @@ export function Dashboard() {
 
   const notices: Notice[] = [];
   for (const r of activeRentals.slice(0, 2)) {
-    const overdue = r.status === "overdue";
+    const overdue = r.status === "overdue"
+      || (r.expected_return_at ? new Date(r.expected_return_at).getTime() <= now : false);
     notices.push({
       id: `rental-${r.id}`,
       title: `${r.unit_code ?? r.booking_ref ?? "PS5"} ${overdue ? "return overdue" : "is with you"}`,
@@ -103,7 +113,10 @@ export function Dashboard() {
     });
   }
   if (linkPending) {
-    notices.push({ id: "link", title: "Guest history link pending", sub: "We'll attach past bookings once verified", tone: "gold", to: "/settings" });
+    notices.push({ id: "link", title: "Account link pending verification", sub: "Eligible history appears after verification", tone: "gold", to: "/settings" });
+  }
+  if (customer && !phoneVerified) {
+    notices.push({ id: "verify-phone", title: "Verify your phone on WhatsApp", sub: "Attach previous guest bookings to this account", tone: "gold", to: "/settings" });
   }
   if (!premium) {
     notices.push({ id: "upgrade", title: "Upgrade to Premium", sub: "Priority delivery and higher credit limits", tone: "gold", to: "/settings" });
@@ -143,8 +156,8 @@ export function Dashboard() {
 
       {linkPending ? (
         <div className="banner gold">
-          <span className="ico">🔗</span>
-          <p className="grow"><strong>Guest history link pending.</strong> We found bookings under your phone number — our team will verify and attach them to your account shortly.</p>
+          <span className="ico">!</span>
+          <p className="grow"><strong>Account link pending.</strong> Our team verifies ownership before eligible history appears here — nothing is merged or changed until then.</p>
         </div>
       ) : null}
 
@@ -212,6 +225,8 @@ export function Dashboard() {
               {activeRentals.map((rental) => {
                 const booking = bookedById.get(rental.booking_id) ?? null;
                 const balance = booking ? Math.max(0, booking.total - (paidByBooking.get(booking.id) ?? 0)) : 0;
+                const late = rental.status === "overdue"
+                  || (rental.expected_return_at ? new Date(rental.expected_return_at).getTime() <= now : false);
                 return (
                   <article className="card rental-card" key={rental.id} aria-label={`Rental ${rental.booking_ref ?? ""}`}>
                     <div className="rental-top">
@@ -227,9 +242,9 @@ export function Dashboard() {
                     </div>
 
                     <div className="rental-timer">
-                      <span className="mini-label">{rental.status === "overdue" ? "Overdue by" : "Time remaining to return"}</span>
+                      <span className="mini-label">{late ? "Overdue by" : "Time remaining to return"}</span>
                       {rental.expected_return_at ? (
-                        rental.status === "overdue"
+                        late
                           ? <Timer to={new Date(rental.expected_return_at)} />
                           : <Countdown to={new Date(rental.expected_return_at)} />
                       ) : <span className="mono">—</span>}
@@ -256,7 +271,7 @@ export function Dashboard() {
 
                     <p className="rental-note">
                       <strong>Return:</strong> our rider collects the console from your delivery address when your period ends.
-                      {rental.status === "overdue" ? " This rental is overdue — late fees may apply." : ""}{" "}
+                      {late ? " This rental is overdue — late fees may apply." : ""}{" "}
                       <a href={`https://wa.me/${WHATSAPP_NUMBER}`} target="_blank" rel="noopener">Message us to extend.</a>
                     </p>
                   </article>

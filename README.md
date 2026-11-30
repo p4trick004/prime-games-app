@@ -112,6 +112,18 @@ frontend env.
 | `SUPABASE_URL` | Project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role key, server-side only |
 | `CORS_ORIGINS` | Comma-separated browser origin allowlist (fail-closed) |
+| `OTP_HASH_PEPPER` | Random secret (≥16 chars) mixed into every OTP hash; rotate invalidates all pending codes |
+| `WHATSAPP_ACCESS_TOKEN` | Meta WhatsApp Cloud API access token (system user, permanent) |
+| `WHATSAPP_PHONE_NUMBER_ID` | Cloud API phone number ID that sends the OTP template |
+| `WHATSAPP_GRAPH_VERSION` | Graph API version, e.g. `v21.0` |
+| `WHATSAPP_OTP_TEMPLATE_NAME` | Approved authentication/utility template name |
+| `WHATSAPP_OTP_TEMPLATE_LANG` | Template language code, e.g. `en` |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | Shared token Meta echoes during webhook verification |
+
+Phone verification is disabled safely until **all** `WHATSAPP_*` values and
+`OTP_HASH_PEPPER` are present: `otp_start` answers `503 whatsapp_not_configured`
+and no code is generated, stored or marked verified. See
+[WhatsApp phone verification](#whatsapp-phone-verification-otp) for the Meta setup.
 
 The authenticator secret is **not** an environment variable: it is enrolled from
 the admin console and stored in `public.admin_settings` (migration 0014,
@@ -177,6 +189,57 @@ Supabase Auth must allow that URL, or the email link falls back to the Site URL
 and cannot complete. In **Authentication → URL Configuration**: set the Site
 URL to the live production domain and add `https://<domain>/**` to the redirect
 allowlist.
+
+## WhatsApp phone verification (OTP)
+
+Members prove ownership of the phone they booked with by entering a one-time
+code delivered through the **official Meta WhatsApp Business Platform (Cloud
+API)**. There is no unofficial WhatsApp automation and no third-party OTP
+provider. Codes are 6 digits from a CSPRNG, stored only as SHA-256
+`pepper:phone:code` hashes, expire after 5 minutes, allow 5 attempts, and are
+rate-limited per phone (60 s resend cooldown, 5 sends/hour). A code is never
+returned in an API response or logged.
+
+Verified ownership is non-destructive: guest customer rows, bookings, rentals
+and ledger rows keep their IDs. The verified account is linked to matching guest
+rows through `customer_links` (`link_method='otp'`), and read paths, the credit
+gate and risk reporting aggregate over the identity group. Ambiguous groups
+(several names on one phone) become `conflict` links for admin review — never an
+automatic merge.
+
+### Meta setup
+
+1. Create a **Meta Business** account and a **Meta app** with the WhatsApp
+   product added (developers.facebook.com).
+2. Add a WhatsApp **phone number** (the Meta test number is fine to start) and
+   note its **Phone number ID**.
+3. Create a **System User** with `whatsapp_business_messaging` permission and
+   generate a **permanent access token**.
+4. Create and get approval for a message **template** with one body variable
+   (the code), e.g. name `prime_games_otp`, language `en`, body
+   `Your Prime Games verification code is {{1}}. It expires in 5 minutes.`
+5. Webhook: point Meta's callback URL at
+   `https://<project-ref>.supabase.co/functions/v1/app?action=whatsapp_webhook`,
+   set the verify token to `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, and subscribe to the
+   `messages` field. The function answers Meta's `hub.challenge` handshake and
+   returns 404 for anything else.
+
+### Enabling it
+
+```bash
+supabase secrets set \
+  OTP_HASH_PEPPER='<random ≥16 chars>' \
+  WHATSAPP_ACCESS_TOKEN='<system user token>' \
+  WHATSAPP_PHONE_NUMBER_ID='<phone number id>' \
+  WHATSAPP_GRAPH_VERSION='v21.0' \
+  WHATSAPP_OTP_TEMPLATE_NAME='prime_games_otp' \
+  WHATSAPP_OTP_TEMPLATE_LANG='en' \
+  WHATSAPP_WEBHOOK_VERIFY_TOKEN='<random token>'
+```
+
+Until these are set the portal shows a clear "not configured" state; no code is
+sent and no phone can be marked verified. Deploy the `app` Edge Function after
+setting secrets (see the deployment order in the project operations notes).
 
 ## Migration roadmap
 

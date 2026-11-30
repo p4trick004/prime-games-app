@@ -25,6 +25,8 @@ import {
 } from "./lib/customers.mjs";
 import { appendPayment, aggregateOutstanding, revenueStats } from "./lib/ledger.mjs";
 import { assignRental, activateRental, returnRental, markOverdue, mapRentals } from "./lib/rentals.mjs";
+import { startPhoneVerification, verifyPhoneOtp, identityGroup, resolveConflict } from "./lib/identity.mjs";
+import { whatsappWebhookChallenge } from "./lib/whatsapp.mjs";
 import {
   submitKyc, createKycUploadUrl, registerKycDocument, adminVerifyKyc, adminKycDownloadUrl, listKycDocuments,
 } from "./lib/kyc.mjs";
@@ -161,12 +163,16 @@ async function handleBookingPaymentComplete(request, supabase) {
   if (error) return failed();
   if (!booking) return json({ error: "not_found" }, 404);
   if (booking.payment_method !== "now") return json({ error: "not_pay_now" }, 400);
+  if (booking.status === "cancelled") return json({ error: "booking_cancelled" }, 409);
 
   let allowed = false;
   const user = await currentUser(request);
   if (user) {
     const customer = await getCustomerByAuth(supabase, user.sub);
-    allowed = !!customer && customer.id === booking.customer_id;
+    if (customer) {
+      const ids = await identityGroup(supabase, customer.id);
+      allowed = ids.includes(booking.customer_id);
+    }
   }
   if (!allowed) {
     const { data: customer } = await supabase.from("customers").select("id,phone").eq("id", booking.customer_id).maybeSingle();
@@ -177,10 +183,14 @@ async function handleBookingPaymentComplete(request, supabase) {
   if (booking.payment_status === "paid") {
     return json({ ok: true, already_paid: true, booking: { ref, payment_status: "paid" }, pay_to: { mpesa_number: M_PESA_MERCHANT.number, name: M_PESA_MERCHANT.name } });
   }
-  const { data, error: updateError } = await supabase.from("bookings")
-    .update({ payment_status: "paid" }).eq("id", booking.id).select("ref,payment_status").maybeSingle();
-  if (updateError || !data) return failed();
-  return json({ ok: true, booking: data, pay_to: { mpesa_number: M_PESA_MERCHANT.number, name: M_PESA_MERCHANT.name } });
+  // settle_booking appends the receipt to the append-only ledger (idempotent:
+  // it only records the unpaid remainder and flips payment_status).
+  const { error: settleErr } = await supabase.rpc("settle_booking", {
+    p_booking_id: booking.id,
+    p_actor: "customer",
+  });
+  if (settleErr) return failed();
+  return json({ ok: true, booking: { ref, payment_status: "paid" }, pay_to: { mpesa_number: M_PESA_MERCHANT.number, name: M_PESA_MERCHANT.name } });
 }
 
 // Public guest tracking: booking ref + the phone used to book. Returns only the
@@ -243,8 +253,9 @@ async function handleMyBookings(request, supabase) {
   if (!user) return json({ error: "unauthorized" }, 401);
   const customer = await getCustomerByAuth(supabase, user.sub);
   if (!customer) return json({ items: [] });
+  const ids = await identityGroup(supabase, customer.id);
   const { data, error } = await supabase.from("bookings").select("*")
-    .eq("customer_id", customer.id)
+    .in("customer_id", ids)
     .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(200);
   if (error || !Array.isArray(data)) return failed();
   return json({ items: await mapBookings(supabase, data) });
@@ -258,12 +269,22 @@ async function handleAuthMe(request, supabase) {
   const { data: links } = await supabase.from("customer_links").select("*").eq("auth_user_id", user.sub).eq("status", "pending");
   // Returning the last booking's ID lets verified customers skip re-typing it.
   let idDefaults = null;
+  let identityIds = [];
   if (customer) {
+    identityIds = await identityGroup(supabase, customer.id);
     const { data: last } = await supabase.from("bookings").select("id_type,id_number")
-      .eq("customer_id", customer.id).order("created_at", { ascending: false }).limit(1);
+      .in("customer_id", identityIds).order("created_at", { ascending: false }).limit(1);
     if (Array.isArray(last) && last[0]) idDefaults = { id_type: last[0].id_type, id_number: last[0].id_number };
   }
-  return json({ ok: true, customer, profile, id_defaults: idDefaults, link_pending: (links ?? []).length > 0 });
+  return json({
+    ok: true,
+    customer,
+    profile,
+    id_defaults: idDefaults,
+    link_pending: (links ?? []).length > 0,
+    phone_verified: Boolean(customer?.phone_verified_at),
+    identity_count: identityIds.length,
+  });
 }
 
 async function handleRegisterCustomer(request, supabase) {
@@ -282,8 +303,9 @@ async function handleMyRentals(request, supabase) {
   if (!user) return json({ error: "unauthorized" }, 401);
   const customer = await getCustomerByAuth(supabase, user.sub);
   if (!customer) return json({ items: [] });
+  const ids = await identityGroup(supabase, customer.id);
   const { data, error } = await supabase.from("rentals").select("*")
-    .eq("customer_id", customer.id).order("created_at", { ascending: false }).limit(200);
+    .in("customer_id", ids).order("created_at", { ascending: false }).limit(200);
   if (error || !Array.isArray(data)) return failed();
   return json({ items: await mapRentals(supabase, data) });
 }
@@ -293,10 +315,11 @@ async function handleMyPayments(request, supabase) {
   if (!user) return json({ error: "unauthorized" }, 401);
   const customer = await getCustomerByAuth(supabase, user.sub);
   if (!customer) return json({ items: [], outstanding: 0 });
+  const ids = await identityGroup(supabase, customer.id);
   const { data, error } = await supabase.from("payments").select("*")
-    .eq("customer_id", customer.id).order("occurred_at", { ascending: false }).limit(200);
+    .in("customer_id", ids).order("occurred_at", { ascending: false }).limit(200);
   if (error || !Array.isArray(data)) return failed();
-  const { data: outstanding, error: oErr } = await supabase.rpc("customer_outstanding", { p_customer_id: customer.id });
+  const { data: outstanding, error: oErr } = await supabase.rpc("customer_group_outstanding", { p_customer_id: customer.id });
   return json({ items: await mapTransactions(supabase, data), outstanding: oErr ? null : outstanding });
 }
 
@@ -308,6 +331,32 @@ async function handleLinkGuest(request, supabase) {
   const res = await requestGuestLink(supabase, user, body.phone);
   if (res.error) return json({ error: res.error }, res.status);
   return json(res);
+}
+
+// ---- WhatsApp OTP verification (official Cloud API only; no account probes) ----
+async function handleOtpStart(request, supabase, env) {
+  const user = await currentUser(request);
+  if (!user) return json({ error: "unauthorized" }, 401);
+  const body = await readJsonBody(request);
+  if (!body) return bad();
+  const res = await startPhoneVerification(supabase, env, { rawPhone: body.phone, user });
+  return res.error ? json({ error: res.error }, res.status) : json(res);
+}
+
+async function handleOtpVerify(request, supabase, env) {
+  const user = await currentUser(request);
+  if (!user) return json({ error: "unauthorized" }, 401);
+  const body = await readJsonBody(request);
+  if (!body) return bad();
+  const res = await verifyPhoneOtp(supabase, env, { rawPhone: body.phone, code: body.code, user });
+  return res.error ? json({ error: res.error }, res.status) : json(res);
+}
+
+// Meta webhook verification handshake (GET). No customer data is exposed.
+async function handleWhatsappWebhook(request, supabase, env) {
+  const res = whatsappWebhookChallenge(env, new URL(request.url).searchParams);
+  if (!res.ok) return json({ error: "not_found" }, 404);
+  return new Response(res.challenge, { status: 200, headers: { "content-type": "text/plain" } });
 }
 
 async function handleSubmitKyc(request, supabase) {
@@ -518,7 +567,7 @@ async function handleAdminBookingUpdate(request, supabase) {
   });
   if (error) {
     if (String(error.message ?? "").includes("booking_not_found")) return json({ error: "not_found" }, 404);
-    const f = rpcFailure(error);
+    const f = rpcFailure(error, { booking_cancelled: 409 });
     return json({ error: f.error }, f.status);
   }
   if (!data) return json({ error: "not_found" }, 404);
@@ -533,6 +582,14 @@ async function handleAdminStats(request, supabase) {
     let q = supabase.from(table).select("id", { count: "exact" }).limit(1);
     for (const [column, value] of filters) q = q.eq(column, value);
     const { count, error } = await q;
+    if (error || !Number.isSafeInteger(count)) throw new Error("count_unavailable");
+    return count;
+  };
+  // Cancelled bookings are not payment obligations: their agreed total was never
+  // incurred, so they never count as unpaid commitments.
+  const countUnpaid = async () => {
+    const { count, error } = await supabase.from("bookings").select("id", { count: "exact" })
+      .eq("payment_status", "unpaid").neq("status", "cancelled").limit(1);
     if (error || !Number.isSafeInteger(count)) throw new Error("count_unavailable");
     return count;
   };
@@ -557,19 +614,40 @@ async function handleAdminStats(request, supabase) {
     }
     return out;
   };
+  // Cancelled bookings are not obligations, but money actually received against
+  // a cancelled booking is a refund liability — surface it instead of hiding it.
+  const refundLiability = async () => {
+    const [bRes, pRes] = await Promise.all([
+      supabase.from("bookings").select("id,ref,total").eq("status", "cancelled").limit(2000),
+      supabase.from("payments").select("booking_id,amount,status").limit(5000),
+    ]);
+    if (bRes.error || pRes.error) throw new Error("count_unavailable");
+    const net = new Map();
+    for (const p of pRes.data ?? []) {
+      if (p.status !== "settled" || !p.booking_id) continue;
+      net.set(p.booking_id, (net.get(p.booking_id) ?? 0) + (p.amount ?? 0));
+    }
+    const items = [];
+    for (const b of bRes.data ?? []) {
+      const amount = net.get(b.id) ?? 0;
+      if (amount > 0) items.push({ booking_id: b.id, ref: b.ref, amount });
+    }
+    return { total: items.reduce((s, r) => s + r.amount, 0), items };
+  };
   try {
     const [
       pending, confirmed, delivered, totalBookings, unpaid,
-      fleet,
+      fleet, rentalsOverdue,
       maintOpen, maintProgress, gamesTotal, gamesAvailable, incidentsOpen,
-      outstandingMap, revenue,
+      outstandingMap, revenue, riskRows, refunds,
     ] = await Promise.all([
       countOf("bookings", [["status", "pending"]]),
       countOf("bookings", [["status", "confirmed"]]),
       countOf("bookings", [["status", "delivered"]]),
       countOf("bookings", []),
-      countOf("bookings", [["payment_status", "unpaid"]]),
+      countUnpaid(),
       consoleBuckets(),
+      countOf("rentals", [["status", "overdue"]]),
       countOf("maintenance", [["status", "open"]]),
       countOf("maintenance", [["status", "in_progress"]]),
       countOf("games", []),
@@ -577,7 +655,21 @@ async function handleAdminStats(request, supabase) {
       countOf("incidents", [["status", "open"]]),
       aggregateOutstanding(supabase),
       revenueStats(supabase),
+      supabase.rpc("customer_risk_summary"),
+      refundLiability(),
     ]);
+    if (riskRows?.error) throw new Error("count_unavailable");
+    const risk = (riskRows?.data ?? []).map((r) => ({
+      customer_id: r.customer_id,
+      name: r.full_name,
+      phone: r.phone,
+      tier: r.customer_tier,
+      status: r.customer_status,
+      credit_limit: Number(r.credit_limit ?? 0),
+      outstanding: Number(r.outstanding ?? 0),
+      commitments: Number(r.commitments ?? 0),
+      aliases: Number(r.alias_count ?? 1),
+    }));
     let outstanding = 0;
     for (const v of outstandingMap.values()) if (v > 0) outstanding += v;
     return json({
@@ -587,9 +679,13 @@ async function handleAdminStats(request, supabase) {
         total_bookings: totalBookings, revenue: revenue.revenue, revenue_today: revenue.revenueToday, outstanding,
         consoles_total: fleet.total, consoles_available: fleet.available,
         consoles_rented: fleet.rented, consoles_maintenance: fleet.maintenance, consoles_retired: fleet.retired,
+        rentals_overdue: rentalsOverdue,
         maintenance_open: maintOpen + maintProgress,
         games_total: gamesTotal, games_available: gamesAvailable,
         incidents_open: incidentsOpen,
+        risk,
+        refund_due: refunds.items,
+        refund_liability: refunds.total,
       },
     });
   } catch {
@@ -721,6 +817,14 @@ async function handleAdminLinkReject(request, supabase) {
   }
 }
 
+// Manual review outcome for an OTP-detected identity ambiguity.
+async function handleAdminLinkResolve(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || typeof body.link_id !== "string" || !UUID_RE.test(body.link_id)) return bad();
+  const res = await resolveConflict(supabase, body.link_id, body.action);
+  return res.error ? json({ error: res.error }, res.status) : json(res);
+}
+
 // ============================ ADMIN: rentals ============================
 
 async function handleAdminRentals(request, supabase) {
@@ -773,7 +877,15 @@ async function handleAdminRentalActivate(request, supabase) {
 async function handleAdminRentalReturn(request, supabase) {
   const body = await readJsonBody(request);
   if (!body || !UUID_RE.test(String(body.rental_id))) return bad();
-  if (body.late_fee !== undefined && (!Number.isInteger(body.late_fee) || body.late_fee < 0)) return bad();
+  // The late fee is never accepted from the client; only the server derives it.
+  if (body.actual_return_at !== undefined && body.actual_return_at !== null
+    && (typeof body.actual_return_at !== "string" || Number.isNaN(Date.parse(body.actual_return_at)))) {
+    return bad();
+  }
+  if (body.reason !== undefined && body.reason !== null
+    && (typeof body.reason !== "string" || body.reason.length > 500)) {
+    return bad();
+  }
   try {
     const res = await returnRental(supabase, body);
     return res.error ? json({ error: res.error }, res.status) : json(res);
@@ -1409,6 +1521,7 @@ const CUSTOMER_GET = {
   auth_me: handleAuthMe,
   my_rentals: handleMyRentals,
   my_payments: handleMyPayments,
+  whatsapp_webhook: handleWhatsappWebhook,
 };
 const CUSTOMER_POST = {
   create_booking: handleCreateBooking,
@@ -1416,6 +1529,8 @@ const CUSTOMER_POST = {
   track_booking: handleTrackBooking,
   register_customer: handleRegisterCustomer,
   link_guest: handleLinkGuest,
+  otp_start: handleOtpStart,
+  otp_verify: handleOtpVerify,
   kyc_submit: handleSubmitKyc,
   kyc_upload_url: handleKycUploadUrl,
   kyc_register: handleKycRegister,
@@ -1443,6 +1558,7 @@ const ADMIN_POST = {
   admin_customer_update: handleAdminCustomerUpdate,
   admin_link_approve: handleAdminLinkApprove,
   admin_link_reject: handleAdminLinkReject,
+  admin_link_resolve: handleAdminLinkResolve,
   admin_booking_confirm: handleAdminBookingConfirm,
   admin_rental_activate: handleAdminRentalActivate,
   admin_rental_return: handleAdminRentalReturn,
@@ -1474,7 +1590,7 @@ async function dispatch({ request, supabase, env }) {
   try {
     if (Object.hasOwn(CUSTOMER_GET, action)) {
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-      return await CUSTOMER_GET[action](request, supabase);
+      return await CUSTOMER_GET[action](request, supabase, env);
     }
     if (Object.hasOwn(CUSTOMER_POST, action)) {
       if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);

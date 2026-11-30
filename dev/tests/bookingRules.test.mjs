@@ -120,6 +120,17 @@ test("payment complete marks the pay-now booking paid", async () => {
   assert.equal(again.body.already_paid, true);
 });
 
+test("a cancelled booking cannot be paid", async () => {
+  const ctx = setup();
+  const created = await book(ctx, { payment_method: "now" });
+  const row = ctx.supabase._tables.bookings.find((b) => b.ref === created.body.booking.ref);
+  row.status = "cancelled";
+  const res = await call(ctx, "booking_payment_complete", { method: "POST", body: { ref: row.ref, phone: "0712345678" } });
+  assert.equal(res.status, 409);
+  assert.equal(res.body.error, "booking_cancelled");
+  assert.equal(row.payment_status, "unpaid");
+});
+
 test("payment complete only applies to pay-now bookings", async () => {
   const ctx = setup();
   const created = await book(ctx, { payment_method: "cod" });

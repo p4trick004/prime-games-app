@@ -1,4 +1,4 @@
-// End-to-end lifecycle exercising ALL 53 router actions against the local fake,
+// End-to-end lifecycle exercising ALL 57 router actions against the local fake,
 // with a coverage assertion so a new/removed action fails this suite.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -14,12 +14,12 @@ const U3 = "33333333-3333-4333-8333-333333333333"; // link rejected
 
 const ALL_ACTIONS = [
   "my_bookings", "auth_me", "my_rentals", "my_payments",
-  "create_booking", "booking_payment_complete", "track_booking", "register_customer", "link_guest", "kyc_submit", "kyc_upload_url", "kyc_register",
+  "create_booking", "booking_payment_complete", "track_booking", "register_customer", "link_guest", "otp_start", "otp_verify", "whatsapp_webhook", "kyc_submit", "kyc_upload_url", "kyc_register",
   "admin_login",
   "admin_bookings", "admin_stats", "admin_customers", "admin_credit_events", "admin_links",
   "admin_rentals", "admin_consoles", "admin_console_location", "admin_console_detail", "admin_maintenance", "admin_games", "admin_transactions",
   "admin_incidents", "admin_kyc", "admin_kyc_url",
-  "admin_booking_update", "admin_customer_update", "admin_link_approve", "admin_link_reject",
+  "admin_booking_update", "admin_customer_update", "admin_link_approve", "admin_link_reject", "admin_link_resolve",
   "admin_booking_confirm", "admin_rental_activate", "admin_rental_return", "admin_rental_overdue",
   "admin_console_create", "admin_console_update", "admin_console_retire", "admin_maintenance_create", "admin_maintenance_update",
   "admin_console_accessories_set", "admin_console_media_upload_url", "admin_console_media_register", "admin_console_media_remove",
@@ -27,7 +27,7 @@ const ALL_ACTIONS = [
   "admin_refund", "admin_incident_create", "admin_incident_update", "admin_kyc_verify",
 ];
 
-test("full lifecycle covers all 53 actions", async () => {
+test("full lifecycle covers all 57 actions", async () => {
   const ctx = setup();
   resetJwksCache();
   const covered = new Set();
@@ -227,10 +227,18 @@ test("full lifecycle covers all 53 actions", async () => {
   const rentals = await hit("admin_rentals", A);
   assert.ok(rentals.items.some((r) => r.id === rentalId));
   await post("admin_rental_overdue", { rental_id: rentalId }, A);
+  const overdueStats = await hit("admin_stats", A);
+  assert.equal(overdueStats.stats.rentals_overdue, 1, "bell counts overdue rentals");
+  // Due 90 minutes ago => one complete hour late => TZS 2,000 (server-derived).
+  ctx.supabase._tables.rentals.find((r) => r.id === rentalId).expected_return_at =
+    new Date(Date.now() - 90 * 60000).toISOString();
   const returned = await post("admin_rental_return", {
-    rental_id: rentalId, actual_return_at: "2026-12-03T10:00:00Z", late_fee: 2000, condition_in: "good",
+    rental_id: rentalId, condition_in: "good",
   }, A);
   assert.equal(returned.rental.status, "returned");
+  assert.equal(returned.rental.late_fee, 2000, "late fee is calculated server-side");
+  const feeRow = ctx.supabase._tables.payments.find((p) => p.rental_id === rentalId && p.kind === "late_fee");
+  assert.ok(feeRow && feeRow.status === "pending", "late fee recorded once in the ledger");
   const trackedAfter = await post("track_booking", { ref: guest.booking.ref, phone: "0712345678" });
   assert.equal(trackedAfter.rental.status, "returned");
   assert.ok(trackedAfter.rental.actual_return_at);
@@ -274,9 +282,30 @@ test("full lifecycle covers all 53 actions", async () => {
   const stats = await hit("admin_stats", A);
   assert.equal(stats.stats.outstanding, 6000);
   assert.equal(stats.stats.total_bookings, 3);
+  assert.ok(Array.isArray(stats.stats.risk), "risk registry comes from ledger-derived groups");
+
+  // --- Phase 5: OTP endpoints + webhook handshake + conflict review route ---
+  const started = await post("otp_start", { phone: "0711111111" }, { customer: t1 });
+  assert.equal(started.ok, true);
+  assert.equal(started.code, undefined, "OTP is never returned to the caller");
+  const wrongCode = await call(ctx, "otp_verify", {
+    method: "POST", customer: t1, body: { phone: "0711111111", code: "000000" },
+  });
+  assert.equal(wrongCode.status, 400);
+  covered.add("otp_verify");
+  const resolveBad = await call(ctx, "admin_link_resolve", {
+    method: "POST", admin, body: { link_id: "not-a-uuid", action: "link" },
+  });
+  assert.equal(resolveBad.status, 400);
+  covered.add("admin_link_resolve");
+  const hook = await call(ctx, "whatsapp_webhook", {
+    origin: null, params: { "hub.mode": "subscribe", "hub.verify_token": "wrong", "hub.challenge": "x" },
+  });
+  assert.equal(hook.status, 404);
+  covered.add("whatsapp_webhook");
 
   assert.deepEqual([...covered].sort(), [...ALL_ACTIONS].sort(), "every router action must be exercised");
-  assert.equal(covered.size, 53);
+  assert.equal(covered.size, 57);
 });
 
 test("create_booking rejects invalid input", async () => {
@@ -363,6 +392,13 @@ test("confirming reserves a unit; cancelling releases it; activation needs an as
   const cancelled = await call(ctx, "admin_booking_update", { method: "POST", admin, body: { id: bookingId, status: "cancelled" } });
   assert.equal(cancelled.status, 200);
   assert.equal(ctx.supabase._tables.rentals.find((r) => r.booking_id === bookingId).status, "cancelled");
+  const cancelStats = await call(ctx, "admin_stats", { admin });
+  assert.equal(cancelStats.body.stats.unpaid, 0, "cancelled bookings are not payment obligations");
+
+  const payCancelled = await call(ctx, "admin_booking_update", { method: "POST", admin, body: { id: bookingId, payment_status: "paid" } });
+  assert.equal(payCancelled.status, 409);
+  assert.equal(payCancelled.body.error, "booking_cancelled");
+  assert.equal(ctx.supabase._tables.bookings.find((b) => b.id === bookingId).payment_status, "unpaid");
 
   const afterCancel = await call(ctx, "admin_rental_activate", { method: "POST", admin, body: { booking_id: bookingId } });
   assert.equal(afterCancel.status, 409);

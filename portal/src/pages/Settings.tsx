@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { useCustomer } from "../lib/customer";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { supabase } from "../lib/supabase";
 import { fmtTZS } from "../lib/format";
 import { NIDA_ERROR, isValidNida, normalizeNida } from "../lib/nida";
@@ -10,6 +10,29 @@ import { WHATSAPP_NUMBER } from "../config";
 import { Badge, Ic } from "../components/ui";
 import { PersonalInfoCard, NotificationsCard, SecurityCard, AppearanceCard, DangerZoneCard } from "../components/AccountPreferences";
 import { MyRecords } from "./MyRecords";
+
+const OTP_ERROR_TEXT: Record<string, string> = {
+  invalid_phone: "Enter a valid Tanzanian mobile number (07XX XXX XXX).",
+  invalid_input: "Enter the 6-digit code from WhatsApp.",
+  otp_not_configured: "Phone verification isn't enabled yet — contact support.",
+  whatsapp_not_configured: "WhatsApp delivery isn't configured yet — contact support.",
+  whatsapp_send_failed: "We couldn't send the WhatsApp code. Try again shortly.",
+  otp_cooldown: "Please wait a minute before requesting another code.",
+  otp_rate_limited: "Too many code requests for this number — try again in an hour.",
+  otp_not_found: "No active code for this number — request a new one.",
+  otp_invalid: "That code is incorrect. Check the message and try again.",
+  otp_expired: "That code expired — request a new one.",
+  otp_locked: "Too many incorrect attempts — request a new code.",
+  phone_already_verified: "This number is already verified on another account.",
+  phone_conflict: "This account already verified a different number. Contact support to change it.",
+  customer_not_found: "Your member record isn't ready yet — try again in a moment.",
+  unauthorized: "Session expired — sign in again.",
+};
+
+function otpErrorText(e: unknown): string {
+  if (e instanceof ApiError) return OTP_ERROR_TEXT[e.message] ?? "Verification failed. Please try again.";
+  return "Verification failed. Please try again.";
+}
 
 const PREMIUM_BENEFITS = [
   ["Higher credit limit", "Rent now, pay later within your approved limit"],
@@ -25,10 +48,74 @@ const DOC_MIME = ["image/jpeg", "image/png", "application/pdf"];
 
 export function Settings() {
   const { profile, session, signOut, refreshProfile, accessToken } = useAuth();
-  const { customer, linkPending, refresh: refreshCustomer } = useCustomer();
+  const { customer, linkPending, phoneVerified, identityCount, refresh: refreshCustomer } = useCustomer();
   const navigate = useNavigate();
 
   const [saveErr, setSaveErr] = useState<string | null>(null);
+
+  const [otpPhone, setOtpPhone] = useState(profile?.phone ?? customer?.phone ?? "");
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpMsg, setOtpMsg] = useState<string | null>(null);
+  const [otpErr, setOtpErr] = useState<string | null>(null);
+  const [resendAt, setResendAt] = useState(0);
+  const [tick, setTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!resendAt) return;
+    const id = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [resendAt]);
+  const cooldown = Math.max(0, Math.ceil((resendAt - tick) / 1000));
+
+  const cleanPhone = (v: string) => v.replace(/[\s\-()]/g, "");
+  const phoneLooksValid = (v: string) => /^(\+?255|0)[67]\d{8}$/.test(cleanPhone(v));
+
+  async function sendOtp() {
+    if (!phoneLooksValid(otpPhone)) { setOtpErr(OTP_ERROR_TEXT.invalid_phone); return; }
+    setOtpBusy(true); setOtpErr(null); setOtpMsg(null);
+    try {
+      const token = await accessToken();
+      const res = await api<{ ok: boolean; expires_in: number; resend: boolean }>("otp_start", {
+        method: "POST", token, body: { phone: cleanPhone(otpPhone) },
+      });
+      setOtpSent(true);
+      setOtpCode("");
+      setOtpMsg(`Code sent to ${cleanPhone(otpPhone)} on WhatsApp. It expires in ${Math.max(1, Math.round(res.expires_in / 60))} minutes.`);
+      setResendAt(Date.now() + 60000);
+    } catch (e) {
+      setOtpErr(otpErrorText(e));
+      setResendAt(Date.now() + 60000);
+    } finally {
+      setOtpBusy(false);
+    }
+  }
+
+  async function verifyOtp() {
+    if (!/^\d{6}$/.test(otpCode.trim())) { setOtpErr(OTP_ERROR_TEXT.invalid_input); return; }
+    setOtpBusy(true); setOtpErr(null);
+    try {
+      const token = await accessToken();
+      const res = await api<{ ok: boolean; verified: boolean; linked_customer_ids: string[]; needs_review: boolean }>("otp_verify", {
+        method: "POST", token, body: { phone: cleanPhone(otpPhone), code: otpCode.trim() },
+      });
+      setOtpSent(false);
+      setOtpCode("");
+      setOtpMsg(
+        res.needs_review
+          ? "Phone verified. More than one guest record matches this number — our team will review and attach the correct one before it appears in your history."
+          : res.linked_customer_ids.length > 0
+            ? `Phone verified. ${res.linked_customer_ids.length} previous guest record${res.linked_customer_ids.length === 1 ? "" : "s"} attached — your bookings and rentals now appear in this account.`
+            : "Phone verified. Future bookings under this number attach to your account automatically.",
+      );
+      await refreshCustomer();
+    } catch (e) {
+      setOtpErr(otpErrorText(e));
+    } finally {
+      setOtpBusy(false);
+    }
+  }
 
   const [kycType, setKycType] = useState(profile?.kyc_id_type ?? "nida");
   const [kycNumber, setKycNumber] = useState("");
@@ -214,6 +301,59 @@ export function Settings() {
           </div>
 
           <div className="card">
+            <h3 style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              Verified phone{" "}
+              {phoneVerified ? <Badge tone="green">VERIFIED</Badge> : <Badge tone="gray">NOT VERIFIED</Badge>}
+            </h3>
+            <p style={{ color: "var(--dim)", fontSize: ".88rem" }}>
+              Confirm your number on WhatsApp. Verified ownership attaches eligible guest bookings to this account —
+              no records are moved, merged or deleted.
+            </p>
+            {phoneVerified ? (
+              <p style={{ color: "var(--green)", fontSize: ".88rem", margin: "8px 0 0" }}>
+                Number verified{customer?.phone ? ` · ${customer.phone}` : ""}
+                {identityCount > 1 ? ` · ${identityCount} linked records` : ""}
+              </p>
+            ) : otpSent ? (
+              <>
+                <label className="field">
+                  <span>6-digit code from WhatsApp</span>
+                  <input
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="123456"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                  />
+                </label>
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 10 }}>
+                  <button className="btn btn-primary btn-sm" type="button" disabled={otpBusy} onClick={() => void verifyOtp()}>
+                    {otpBusy ? "Verifying…" : "Verify code"}
+                  </button>
+                  <button className="btn btn-ghost btn-sm" type="button" disabled={otpBusy || cooldown > 0} onClick={() => void sendOtp()}>
+                    {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
+                  </button>
+                  <button className="btn btn-ghost btn-sm" type="button" disabled={otpBusy}
+                    onClick={() => { setOtpSent(false); setOtpMsg(null); setOtpErr(null); setOtpCode(""); }}>
+                    Change number
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div style={{ display: "flex", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
+                <input style={{ flex: 1, minWidth: 180 }} value={otpPhone} onChange={(e) => setOtpPhone(e.target.value)}
+                  placeholder="07XX XXX XXX" inputMode="tel" autoComplete="tel" />
+                <button className="btn btn-primary btn-sm" type="button" disabled={otpBusy || cooldown > 0} onClick={() => void sendOtp()}>
+                  {otpBusy ? "Sending…" : cooldown > 0 ? `Retry in ${cooldown}s` : "Send WhatsApp code"}
+                </button>
+              </div>
+            )}
+            {otpMsg ? <p style={{ color: "var(--green)", fontSize: ".85rem", margin: "8px 0 0" }}>{otpMsg}</p> : null}
+            {otpErr ? <p className="form-error" role="alert" style={{ margin: "8px 0 0" }}>{otpErr}</p> : null}
+          </div>
+
+          <div className="card">
             <h3>Link guest history</h3>
             <p style={{ color: "var(--dim)", fontSize: ".88rem" }}>
               Booked as a guest before? Enter that phone number and our team will verify and attach your history to this account.
@@ -221,7 +361,9 @@ export function Settings() {
             {linkPending ? (
               <p style={{ color: "var(--gold)", fontSize: ".85rem", margin: "8px 0 0" }}>A link request is pending verification.</p>
             ) : customer ? (
-              <p style={{ color: "var(--green)", fontSize: ".85rem", margin: "8px 0 0" }}>Your customer record is active — guest bookings under your phone attach automatically.</p>
+              <p style={{ color: "var(--green)", fontSize: ".85rem", margin: "8px 0 0" }}>
+                Your customer record is active{phoneVerified ? " — previous guest bookings under your verified number are attached." : " — verify your phone above to attach previous guest bookings."}
+              </p>
             ) : (
               <div style={{ display: "flex", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
                 <input style={{ flex: 1, minWidth: 180 }} value={linkPhone} onChange={(e) => setLinkPhone(e.target.value)} placeholder="07XX XXX XXX" inputMode="tel" />
