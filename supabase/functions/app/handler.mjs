@@ -25,8 +25,8 @@ import {
 } from "./lib/customers.mjs";
 import { appendPayment, aggregateOutstanding, revenueStats } from "./lib/ledger.mjs";
 import { assignRental, activateRental, returnRental, settleLateFee, mapRentals } from "./lib/rentals.mjs";
-import { startPhoneVerification, verifyPhoneOtp, identityGroup, resolveConflict } from "./lib/identity.mjs";
-import { whatsappWebhookChallenge } from "./lib/whatsapp.mjs";
+import { startPhoneVerification, verifyPhoneOtp, claimGuestHistory, identityGroup, resolveConflict } from "./lib/identity.mjs";
+import { whatsappWebhookChallenge, sendWhatsappNotice } from "./lib/whatsapp.mjs";
 import {
   submitKyc, createKycUploadUrl, registerKycDocument, adminVerifyKyc, adminKycDownloadUrl, listKycDocuments,
 } from "./lib/kyc.mjs";
@@ -59,6 +59,16 @@ const bad = (error = "invalid_input", status = 400) => json({ error }, status);
 const failed = () => json({ error: "database_request_failed" }, 503);
 
 // ============================ CUSTOMER-FACING ============================
+
+// Scenario A: a guest booking used a number that already has a registered
+// account. Tell the account holder (fixed template, no booking details) so
+// they can verify and claim it. Never blocks or fails the booking.
+async function notifyRegisteredAccountOfGuestBooking(env, supabase, phone) {
+  if (!phone) return;
+  const { data } = await supabase.from("customers").select("id,auth_user_id").eq("phone", phone).limit(20);
+  if (!Array.isArray(data) || !data.some((c) => c.auth_user_id)) return;
+  await sendWhatsappNotice(env, phone);
+}
 
 async function handleCreateBooking(request, supabase, env) {
   const body = await readJsonBody(request);
@@ -137,6 +147,7 @@ async function handleCreateBooking(request, supabase, env) {
         businessPhone: "255 750 389 393",
       });
       await sendEmergencyContactSms(env, { to: ecPhone, message });
+      if (!user) await notifyRegisteredAccountOfGuestBooking(env, supabase, phone);
       return json({
         ok: true,
         booking: data,
@@ -349,7 +360,22 @@ async function handleOtpVerify(request, supabase, env) {
   if (!user) return json({ error: "unauthorized" }, 401);
   const body = await readJsonBody(request);
   if (!body) return bad();
-  const res = await verifyPhoneOtp(supabase, env, { rawPhone: body.phone, code: body.code, user });
+  const res = await verifyPhoneOtp(supabase, env, {
+    rawPhone: body.phone, code: body.code, user, claim: body.claim === true,
+  });
+  return res.error ? json({ error: res.error }, res.status) : json(res);
+}
+
+// Customer confirms the claim after verifying: links every eligible guest
+// record for the verified phone in one transaction.
+async function handleClaimGuestHistory(request, supabase) {
+  const user = await currentUser(request);
+  if (!user) return json({ error: "unauthorized" }, 401);
+  const body = await readJsonBody(request);
+  if (!body) return bad();
+  const res = await claimGuestHistory(supabase, {
+    rawPhone: body.phone, verificationId: body.verification_id, user,
+  });
   return res.error ? json({ error: res.error }, res.status) : json(res);
 }
 
@@ -640,7 +666,7 @@ async function handleAdminStats(request, supabase) {
       pending, confirmed, delivered, totalBookings, unpaid,
       fleet, rentalsOverdue,
       maintOpen, maintProgress, incidentsOpen,
-      outstandingMap, revenue, riskRows, refunds,
+      outstandingMap, revenue, riskRows, refunds, identityStats,
     ] = await Promise.all([
       countOf("bookings", [["status", "pending"]]),
       countOf("bookings", [["status", "confirmed"]]),
@@ -656,8 +682,10 @@ async function handleAdminStats(request, supabase) {
       revenueStats(supabase),
       supabase.rpc("customer_risk_summary"),
       refundLiability(),
+      supabase.rpc("customer_identity_stats"),
     ]);
-    if (riskRows?.error) throw new Error("count_unavailable");
+    if (riskRows?.error || identityStats?.error) throw new Error("count_unavailable");
+    const identities = Array.isArray(identityStats?.data) ? identityStats.data[0] ?? {} : {};
     const risk = (riskRows?.data ?? []).map((r) => ({
       customer_id: r.customer_id,
       name: r.full_name,
@@ -681,6 +709,11 @@ async function handleAdminStats(request, supabase) {
         rentals_overdue: rentalsOverdue,
         maintenance_open: maintOpen + maintProgress,
         incidents_open: incidentsOpen,
+        customers_unique: Number(identities.unique_identities ?? 0),
+        customers_records: Number(identities.total_records ?? 0),
+        customers_registered: Number(identities.registered ?? 0),
+        customers_guest: Number(identities.guest ?? 0),
+        customer_conflicts: Number(identities.conflicts ?? 0),
         risk,
         refund_due: refunds.items,
         refund_liability: refunds.total,
@@ -702,11 +735,15 @@ async function handleAdminCustomers(request, supabase) {
   // outstanding uses the same Model C function as the credit gate.
   let summaries;
   let outstandingMap;
+  let identityMap;
   try {
     const { data, error: sErr } = await supabase.rpc("customer_summaries");
     if (sErr || !Array.isArray(data)) return failed();
     summaries = new Map(data.map((s) => [s.customer_id, s]));
     outstandingMap = await aggregateOutstanding(supabase);
+    const { data: identityData, error: mErr } = await supabase.rpc("customer_identity_map");
+    if (mErr || !Array.isArray(identityData)) return failed();
+    identityMap = new Map(identityData.map((m) => [m.customer_id, m]));
   } catch { return failed(); }
 
   const rows = customers.map((c) => {
@@ -726,6 +763,8 @@ async function handleAdminCustomers(request, supabase) {
       customer_status: c.customer_status,
       auth_user_id: c.auth_user_id,
       outstanding: outstandingMap.get(c.id) ?? 0,
+      anchor_id: identityMap.get(c.id)?.anchor_id ?? c.id,
+      alias_count: Number(identityMap.get(c.id)?.alias_count ?? 1),
     };
   }).sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
   return json({ ok: true, customers: rows });
@@ -758,7 +797,10 @@ async function handleAdminCustomerUpdate(request, supabase) {
     p_actor: "admin",
   });
   if (error) {
-    if (String(error.message ?? "").includes("customer_not_found")) return json({ error: "not_found" }, 404);
+    const msg = String(error.message ?? "");
+    if (msg.includes("customer_not_found")) return json({ error: "not_found" }, 404);
+    // Basic/Guest are earned by booking/verification, never set by an admin.
+    if (msg.includes("tier_change_not_allowed")) return json({ error: "tier_change_not_allowed" }, 409);
     const f = rpcFailure(error);
     return json({ error: f.error }, f.status);
   }
@@ -1507,6 +1549,7 @@ const CUSTOMER_POST = {
   link_guest: handleLinkGuest,
   otp_start: handleOtpStart,
   otp_verify: handleOtpVerify,
+  claim_guest_history: handleClaimGuestHistory,
   kyc_submit: handleSubmitKyc,
   kyc_upload_url: handleKycUploadUrl,
   kyc_register: handleKycRegister,

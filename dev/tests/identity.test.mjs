@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resetJwksCache } from "../../supabase/functions/app/lib/auth.mjs";
 import { mintToken } from "../test-auth.mjs";
-import { setup, installJwksStub, call, adminToken, seed, bookingFields } from "./helpers.mjs";
+import { setup, installJwksStub, call, adminToken, seed, bookingFields, guestBookingBody } from "./helpers.mjs";
 
 const jwks = installJwksStub();
 
@@ -36,14 +36,21 @@ async function startOtp(ctx, token, phone = PHONE) {
 }
 
 async function verify(ctx, token, code, phone = PHONE) {
-  return call(ctx, "otp_verify", { method: "POST", customer: token, body: { phone, code } });
+  return call(ctx, "otp_verify", { method: "POST", customer: token, body: { phone, code, claim: false } });
 }
 
+async function claim(ctx, token, verificationId, phone = PHONE) {
+  return call(ctx, "claim_guest_history", { method: "POST", customer: token, body: { phone, verification_id: verificationId } });
+}
+
+// Full two-phase flow: start -> verify (preview) -> explicit claim.
 async function fullVerify(ctx, token, phone = PHONE) {
   const { res, code } = await startOtp(ctx, token, phone);
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.ok(code, "the OTP reached the WhatsApp provider");
-  return verify(ctx, token, code, phone);
+  const v = await verify(ctx, token, code, phone);
+  if (v.status !== 200) return v;
+  return claim(ctx, token, v.body.verification_id, phone);
 }
 
 const linkedRows = (ctx, authUserId) => ctx.supabase._tables.customer_links
@@ -321,6 +328,195 @@ test("history is preserved: ids, payments and the guest identity stay intact", a
   assert.ok(ctx.supabase._tables.customers.some((c) => c.id === guestId));
   const group = await ctx.supabase.rpc("customer_group_outstanding", { p_customer_id: guestId });
   assert.equal(group.data, 0, "31000 charge - 31000 receipt nets to zero across the group");
+});
+
+test("two-phase claim: verifying alone attaches nothing until the customer confirms", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const guestId = await seedGuest(ctx);
+  await seed(ctx, "bookings", bookingFields(guestId, { status: "completed" }));
+  await seed(ctx, "bookings", bookingFields(guestId, { status: "delivered" }));
+  const token = await mintToken({ sub: userId });
+
+  const { res, code } = await startOtp(ctx, token);
+  assert.equal(res.status, 200);
+  const preview = await verify(ctx, token, code);
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.equal(preview.body.claim_required, true);
+  assert.deepEqual(preview.body.claimable, { records: 1, bookings: 2 });
+  assert.ok(preview.body.verification_id);
+  assert.equal(linkedRows(ctx, userId).length, 0, "verification alone links nothing");
+  assert.equal((await call(ctx, "my_bookings", { customer: token })).body.items.length, 0);
+
+  const confirmed = await claim(ctx, token, preview.body.verification_id);
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+  assert.deepEqual(confirmed.body.linked_customer_ids, [guestId]);
+  assert.equal(linkedRows(ctx, userId).length, 1);
+  assert.equal((await call(ctx, "my_bookings", { customer: token })).body.items.length, 2);
+});
+
+test("two-phase claim: repeating the same confirmed claim is idempotent", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const guestId = await seedGuest(ctx);
+  const token = await mintToken({ sub: userId });
+  const { code } = await startOtp(ctx, token);
+  const preview = await verify(ctx, token, code);
+  assert.equal(preview.status, 200);
+
+  assert.equal((await claim(ctx, token, preview.body.verification_id)).status, 200);
+  const replay = await claim(ctx, token, preview.body.verification_id);
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.deepEqual(replay.body.linked_customer_ids, [guestId]);
+  assert.equal(linkedRows(ctx, userId).length, 1, "no duplicate relationship is written");
+  assert.equal(ctx.supabase._tables.customers.length, 2);
+});
+
+test("two-phase claim: a stale verification cannot be used", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  await seedGuest(ctx);
+  const token = await mintToken({ sub: userId });
+  const { code } = await startOtp(ctx, token);
+  const preview = await verify(ctx, token, code);
+  assert.equal(preview.status, 200);
+
+  const row = ctx.supabase._tables.phone_verifications.find((v) => v.id === preview.body.verification_id);
+  row.verified_at = new Date(Date.now() - 20 * 60000).toISOString();
+  const late = await claim(ctx, token, preview.body.verification_id);
+  assert.equal(late.status, 409);
+  assert.equal(late.body.error, "verification_invalid");
+  assert.equal(linkedRows(ctx, userId).length, 0);
+});
+
+test("two-phase claim: another account's verification_id is rejected", async () => {
+  const ctx = setup(); resetJwksCache();
+  const ownerId = crypto.randomUUID();
+  await seedMember(ctx, { userId: ownerId });
+  await seedGuest(ctx);
+  const ownerToken = await mintToken({ sub: ownerId });
+  const { code } = await startOtp(ctx, ownerToken);
+  const preview = await verify(ctx, ownerToken, code);
+  assert.equal(preview.status, 200);
+
+  const pretenderId = crypto.randomUUID();
+  await seedMember(ctx, { userId: pretenderId, name: "Pretender" });
+  const pretenderToken = await mintToken({ sub: pretenderId });
+  const stolen = await claim(ctx, pretenderToken, preview.body.verification_id);
+  assert.equal(stolen.status, 409);
+  assert.equal(stolen.body.error, "verification_invalid");
+  assert.equal(linkedRows(ctx, pretenderId).length, 0);
+});
+
+test("unique counting: a verified group counts once and identical names never merge", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId, name: "Alpha Member" });
+  await seedGuest(ctx, { name: "Alpha Member" });
+  const token = await mintToken({ sub: userId });
+  assert.equal((await fullVerify(ctx, token)).status, 200);
+
+  // Look-alikes without an account: same phone, same name — kept separate.
+  await seedGuest(ctx, { phone: "255713000222", name: "Same Name" });
+  await seedGuest(ctx, { phone: "255713000222", name: "Same Name" });
+
+  const stats = (await ctx.supabase.rpc("customer_identity_stats")).data[0];
+  assert.equal(stats.total_records, 4);
+  assert.equal(stats.unique_identities, 3, "verified group counts once; names alone never merge");
+  assert.equal(stats.registered, 1);
+  assert.equal(stats.guest, 3);
+  assert.equal(stats.conflicts, 0);
+
+  const map = (await ctx.supabase.rpc("customer_identity_map")).data;
+  const linked = ctx.supabase._tables.customer_links.find((l) => l.status === "linked");
+  assert.equal(map.find((r) => r.customer_id === linked.customer_id).alias_count, 2);
+  const twin = map.find((r) => ctx.supabase._tables.customers.find((c) => c.id === r.customer_id).phone === "255713000222");
+  assert.equal(twin.alias_count, 1);
+
+  const admin = await adminToken(ctx);
+  const dash = await call(ctx, "admin_stats", { admin });
+  assert.equal(dash.body.stats.customers_unique, 3);
+  assert.equal(dash.body.stats.customers_records, 4);
+  const customers = await call(ctx, "admin_customers", { admin });
+  const member = ctx.supabase._tables.customers.find((c) => c.auth_user_id === userId);
+  const guestRow = customers.body.customers.find((c) => c.id === linked.customer_id);
+  assert.equal(guestRow.anchor_id, member.id, "group members point at the registered anchor");
+  assert.equal(guestRow.alias_count, 2);
+});
+
+test("unique counting: ambiguous claims are flagged for review, not merged", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  await seedGuest(ctx, { name: "Alpha Name" });
+  await seedGuest(ctx, { name: "Beta Name" });
+  const token = await mintToken({ sub: userId });
+  const res = await fullVerify(ctx, token);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.needs_review, true);
+
+  const stats = (await ctx.supabase.rpc("customer_identity_stats")).data[0];
+  assert.equal(stats.unique_identities, 3, "conflicted records are never collapsed");
+  assert.equal(stats.conflicts, 2);
+});
+
+test("admin tier authority: only standard and premium can be assigned", async () => {
+  const ctx = setup(); resetJwksCache();
+  const admin = await adminToken(ctx);
+  const guestId = await seedGuest(ctx, { phone: "255713000333" });
+  const basicUp = await call(ctx, "admin_customer_update", {
+    method: "POST", admin, body: { id: guestId, customer_tier: "standard" },
+  });
+  assert.equal(basicUp.status, 409);
+  assert.equal(basicUp.body.error, "tier_change_not_allowed");
+
+  const stdId = crypto.randomUUID();
+  await seed(ctx, "customers", {
+    id: stdId, auth_user_id: null, full_name: "Std Member", phone: "255713000334",
+    customer_tier: "standard", credit_limit: 0, customer_status: "active",
+  });
+  const up = await call(ctx, "admin_customer_update", {
+    method: "POST", admin, body: { id: stdId, customer_tier: "premium", credit_limit: 50000 },
+  });
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  assert.equal(up.body.customer.customer_tier, "premium");
+
+  const down = await call(ctx, "admin_customer_update", {
+    method: "POST", admin, body: { id: stdId, customer_tier: "standard" },
+  });
+  assert.equal(down.status, 200, JSON.stringify(down.body));
+  assert.equal(down.body.customer.customer_tier, "standard");
+
+  const toBasic = await call(ctx, "admin_customer_update", {
+    method: "POST", admin, body: { id: stdId, customer_tier: "basic" },
+  });
+  assert.equal(toBasic.status, 409);
+  assert.equal(toBasic.body.error, "tier_change_not_allowed");
+});
+
+test("Scenario A: a guest booking on a registered number sends the account-holder notice", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId, phone: PHONE_E164, name: "Registered Owner" });
+  const before = jwks.whatsapp.length;
+  const booking = await call(ctx, "create_booking", { method: "POST", body: guestBookingBody({ phone: PHONE }) });
+  assert.equal(booking.status, 200, JSON.stringify(booking.body));
+
+  const notices = jwks.whatsapp.slice(before).filter((m) => m.to === PHONE_E164);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].template, "primegames_booking_notice");
+  assert.equal(notices[0].code, null, "the notice carries no codes or booking details");
+  const stored = ctx.supabase._tables.bookings.find((b) => b.ref === booking.body.booking.ref);
+  assert.equal(stored.customer_id !== userId, true, "the booking still belongs to the guest record");
+
+  // A plain guest number without an account gets no notice.
+  const beforeGuest = jwks.whatsapp.length;
+  const guest = await call(ctx, "create_booking", { method: "POST", body: guestBookingBody({ phone: "0713000999", name: "No Account" }) });
+  assert.equal(guest.status, 200, JSON.stringify(guest.body));
+  assert.equal(jwks.whatsapp.slice(beforeGuest).filter((m) => m.to === "255713000999").length, 0);
 });
 
 test("unauthenticated callers are blocked and OTPs are never returned or stored raw", async () => {

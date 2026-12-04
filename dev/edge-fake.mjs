@@ -93,6 +93,32 @@ export function createFakeSupabase() {
     return identityIds(customerId).reduce((s, id) => s + outstanding(id), 0);
   }
 
+  // 0025: canonical identity anchor (the auth-linked row, else the oldest id).
+  function identityAnchor(customerId) {
+    const ids = identityIds(customerId);
+    const authRow = tables.customers.find((c) => ids.includes(c.id) && c.auth_user_id);
+    return authRow?.id ?? [...ids].sort()[0];
+  }
+
+  function identityMapRows() {
+    return tables.customers.map((c) => ({
+      customer_id: c.id,
+      anchor_id: identityAnchor(c.id),
+      alias_count: identityIds(c.id).length,
+    }));
+  }
+
+  function identityStatsRow() {
+    const anchors = new Set(tables.customers.map((c) => identityAnchor(c.id)));
+    return {
+      unique_identities: anchors.size,
+      total_records: tables.customers.length,
+      registered: new Set(tables.customers.filter((c) => c.auth_user_id).map((c) => c.auth_user_id)).size,
+      guest: tables.customers.filter((c) => !c.auth_user_id).length,
+      conflicts: tables.customer_links.filter((l) => ["pending", "conflict"].includes(l.status)).length,
+    };
+  }
+
   function assertCredit(customerId, additional = 0) {
     const c = tables.customers.find((x) => x.id === customerId);
     if (!c) throw err("P0002", "customer_not_found");
@@ -478,6 +504,12 @@ export function createFakeSupabase() {
     if (a.p_customer_tier == null && a.p_credit_limit == null && a.p_customer_status == null && a.p_notes == null && !a.p_clear_notes) fail("P0001", "invalid_input");
     const customer = byId("customers", a.p_customer_id);
     if (!customer) fail("P0002", "customer_not_found");
+    // 0025: admins may only move tiers standard <-> premium.
+    if (a.p_customer_tier != null && a.p_customer_tier !== customer.customer_tier
+      && (!["standard", "premium"].includes(customer.customer_tier)
+        || !["standard", "premium"].includes(a.p_customer_tier))) {
+      fail("P0001", "tier_change_not_allowed");
+    }
     const tier = a.p_customer_tier ?? customer.customer_tier;
     let limit = a.p_credit_limit ?? customer.credit_limit;
     if (tier !== "premium") limit = 0;
@@ -591,11 +623,18 @@ export function createFakeSupabase() {
       return { status: "invalid", attempts_left: Math.max(row.max_attempts - row.attempts, 0) };
     }
     row.consumed_at = now();
+    row.verified_at = now();
     ins("otp_events", { id: crypto.randomUUID(), phone: a.p_phone, auth_user_id: a.p_auth_user_id, event: "verified" });
     return { status: "ok", verification_id: row.id, expires_at: row.expires_at };
   }
 
   function rpcLinkVerifiedPhone(a) {
+    // 0025: the claim must cite this user's own fresh verification row.
+    const ver = tables.phone_verifications.find((v) => v.id === a.p_verification_id);
+    if (!ver || ver.auth_user_id !== a.p_auth_user_id || ver.phone !== a.p_phone
+      || !ver.verified_at || Date.parse(ver.verified_at) < Date.now() - 15 * 60000) {
+      fail("P0001", "verification_invalid");
+    }
     const member = tables.customers.find((c) => c.auth_user_id === a.p_auth_user_id);
     if (!member) fail("P0002", "customer_not_found");
     if (tables.customers.some((c) => c.phone === a.p_phone && c.phone_verified_at
@@ -706,6 +745,21 @@ export function createFakeSupabase() {
           return { data: identityIds(args.p_customer_id).reduce((s, id) => s + tables.bookings.filter((b) => b.customer_id === id && ["pending", "confirmed"].includes(b.status)).reduce((x, b) => x + (b.total ?? 0), 0), 0), error: null };
         }
         if (fn === "customer_risk_summary") return { data: rpcRiskSummary(), error: null };
+        if (fn === "customer_identity_map") return { data: identityMapRows(), error: null };
+        if (fn === "customer_identity_stats") return { data: [identityStatsRow()], error: null };
+        if (fn === "customer_claim_preview") {
+          const eligible = tables.customers.filter((c) => c.auth_user_id === null && c.phone === args.p_phone
+            && !tables.customer_links.some((l) => l.customer_id === c.id && l.auth_user_id === args.p_auth_user_id && l.status === "linked"));
+          const ids = new Set(eligible.map((c) => c.id));
+          return {
+            data: {
+              records: eligible.length,
+              bookings: tables.bookings.filter((b) => ids.has(b.customer_id)).length,
+              names_distinct: new Set(eligible.map((c) => c.full_name)).size,
+            },
+            error: null,
+          };
+        }
         if (fn === "assert_credit_available") { assertCredit(args.p_customer_id, args.p_additional_charge ?? 0); return { data: null, error: null }; }
         if (fn === "link_customer_auth") {
           const { p_customer_id, p_auth_user_id, p_method, p_evidence } = args;

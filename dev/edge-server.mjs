@@ -24,6 +24,33 @@ const ENV = {
   // Harness only: point at a local tracker stub to exercise admin_console_location.
   TRACKER_API_URL: process.env.TRACKER_API_URL ?? "",
   TRACKER_API_KEY: process.env.TRACKER_API_KEY ?? "",
+  // Harness only: fictional WhatsApp + OTP settings so the identity flow can be
+  // exercised locally. Sends are captured in memory and never leave the machine.
+  OTP_HASH_PEPPER: process.env.OTP_HASH_PEPPER ?? "harness-pepper-local-only",
+  WHATSAPP_ACCESS_TOKEN: "harness-token",
+  WHATSAPP_PHONE_NUMBER_ID: "harness-number-id",
+  WHATSAPP_GRAPH_VERSION: "v21.0",
+  WHATSAPP_OTP_TEMPLATE_NAME: "primegames_otp",
+  WHATSAPP_OTP_TEMPLATE_LANG: "en_US",
+  WHATSAPP_NOTICE_TEMPLATE_NAME: "primegames_booking_notice",
+  WHATSAPP_NOTICE_TEMPLATE_LANG: "en_US",
+  WHATSAPP_WEBHOOK_VERIFY_TOKEN: "harness-webhook-token",
+};
+
+const WHATSAPP_SENT = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  if (String(input).startsWith("https://graph.facebook.com/")) {
+    const body = JSON.parse(init?.body ?? "{}");
+    WHATSAPP_SENT.push({
+      to: body.to,
+      template: body?.template?.name ?? null,
+      code: body?.template?.components?.[0]?.parameters?.[0]?.text ?? null,
+      at: new Date().toISOString(),
+    });
+    return Response.json({ messages: [{ id: `wamid.harness.${WHATSAPP_SENT.length}` }] });
+  }
+  return realFetch(input, init);
 };
 
 setTestIssuer(`http://127.0.0.1:${PORT}`);
@@ -52,6 +79,13 @@ const server = createServer(async (req, res) => {
     if (!rental) { res.writeHead(404).end("rental not found"); return; }
     rental.expected_return_at = new Date(Date.now() - Number(hours_late ?? 6) * 3600000).toISOString();
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, rental }));
+    return;
+  }
+  if (url.pathname === "/dev/whatsapp") {
+    // Harness-only: reveals the captured OTP codes for local UI testing.
+    const phone = url.searchParams.get("phone");
+    const sent = phone ? WHATSAPP_SENT.filter((m) => m.to.includes(phone.replace(/\D/g, "").replace(/^0/, "255"))) : WHATSAPP_SENT;
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ sent }));
     return;
   }
   if (url.pathname === "/auth/v1/.well-known/jwks.json") {

@@ -95,7 +95,7 @@ async function resolveMemberForVerification(supabase, user, phone) {
   return claimed ?? null;
 }
 
-export async function verifyPhoneOtp(supabase, env, { rawPhone, code, user }) {
+export async function verifyPhoneOtp(supabase, env, { rawPhone, code, user, claim = false }) {
   if (!user?.sub) return { error: "unauthorized", status: 401 };
   const phone = normalizePhone(rawPhone);
   if (!phone) return { error: "invalid_phone", status: 400 };
@@ -133,6 +133,28 @@ export async function verifyPhoneOtp(supabase, env, { rawPhone, code, user }) {
     return { error: "phone_already_verified", status: 409 };
   }
 
+  // Explicit confirmation happens in a second step: verification only proves
+  // the phone and reports what a claim would attach (counts, no details).
+  if (!claim) {
+    const { data: preview, error: pErr } = await supabase.rpc("customer_claim_preview", {
+      p_auth_user_id: user.sub,
+      p_phone: phone,
+    });
+    if (pErr) return { error: "database_request_failed", status: 503 };
+    return {
+      ok: true,
+      phone,
+      verified: true,
+      claim_required: true,
+      verification_id: data.verification_id,
+      claimable: {
+        records: Number(preview?.records ?? 0),
+        bookings: Number(preview?.bookings ?? 0),
+      },
+      needs_review: Number(preview?.names_distinct ?? 0) > 1,
+    };
+  }
+
   let member;
   try {
     member = await resolveMemberForVerification(supabase, user, phone);
@@ -148,14 +170,7 @@ export async function verifyPhoneOtp(supabase, env, { rawPhone, code, user }) {
     p_verification_id: verificationId,
     p_actor: `customer:${user.sub}`,
   });
-  if (linkErr) {
-    const msg = rpcMessage(linkErr);
-    if (msg.includes("phone_conflict") || msg.includes("phone_already_verified")) {
-      return { error: msg.includes("phone_conflict") ? "phone_conflict" : "phone_already_verified", status: 409 };
-    }
-    if (msg.includes("customer_not_found")) return { error: "customer_not_found", status: 409 };
-    return { error: "database_request_failed", status: 503 };
-  }
+  if (linkErr) return linkError(linkErr);
   const row = Array.isArray(linkData) ? linkData[0] : linkData;
   const linked = row?.linked_customer_ids ?? [];
   const conflicts = Number(row?.conflict_count ?? 0);
@@ -167,6 +182,55 @@ export async function verifyPhoneOtp(supabase, env, { rawPhone, code, user }) {
     customer_id: member.id,
     linked_customer_ids: linked,
     needs_review: conflicts > 0,
+  };
+}
+
+function linkError(error) {
+  const msg = rpcMessage(error);
+  if (msg.includes("verification_invalid")) return { error: "verification_invalid", status: 409 };
+  if (msg.includes("phone_conflict")) return { error: "phone_conflict", status: 409 };
+  if (msg.includes("phone_already_verified")) return { error: "phone_already_verified", status: 409 };
+  if (msg.includes("customer_not_found")) return { error: "customer_not_found", status: 409 };
+  return { error: "database_request_failed", status: 503 };
+}
+
+const LINK_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Second step of the claim: the customer confirms they want the verified phone's
+// guest records attached. Idempotent — repeating with the same verification is
+// safe while it is fresh (15 minutes); clients should request a new code after.
+export async function claimGuestHistory(supabase, { rawPhone, verificationId, user }) {
+  if (!user?.sub) return { error: "unauthorized", status: 401 };
+  const phone = normalizePhone(rawPhone);
+  if (!phone) return { error: "invalid_phone", status: 400 };
+  if (typeof verificationId !== "string" || !LINK_UUID_RE.test(verificationId)) {
+    return { error: "invalid_input", status: 400 };
+  }
+
+  let member;
+  try {
+    member = await resolveMemberForVerification(supabase, user, phone);
+  } catch {
+    return { error: "database_request_failed", status: 503 };
+  }
+  if (!member) return { error: "customer_not_found", status: 409 };
+
+  const { data, error } = await supabase.rpc("link_verified_phone", {
+    p_auth_user_id: user.sub,
+    p_phone: phone,
+    p_verification_id: verificationId,
+    p_actor: `customer:${user.sub}`,
+  });
+  if (error) return linkError(error);
+
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    ok: true,
+    phone,
+    verified: true,
+    customer_id: member.id,
+    linked_customer_ids: row?.linked_customer_ids ?? [],
+    needs_review: Number(row?.conflict_count ?? 0) > 0,
   };
 }
 

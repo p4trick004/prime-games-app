@@ -23,7 +23,7 @@ const RETURN_B = at(5, 12);
 
 const ALL_ACTIONS = [
   "my_bookings", "auth_me", "my_rentals", "my_payments",
-  "create_booking", "booking_payment_complete", "track_booking", "register_customer", "link_guest", "otp_start", "otp_verify", "whatsapp_webhook", "kyc_submit", "kyc_upload_url", "kyc_register",
+  "create_booking", "booking_payment_complete", "track_booking", "register_customer", "link_guest", "otp_start", "otp_verify", "claim_guest_history", "whatsapp_webhook", "kyc_submit", "kyc_upload_url", "kyc_register",
   "admin_login",
   "admin_bookings", "admin_stats", "admin_customers", "admin_credit_events", "admin_links",
   "admin_rentals", "admin_consoles", "admin_console_location", "admin_console_detail", "admin_maintenance", "admin_transactions",
@@ -36,7 +36,7 @@ const ALL_ACTIONS = [
   "admin_refund", "admin_incident_create", "admin_incident_update", "admin_kyc_verify",
 ];
 
-test("full lifecycle covers all 54 actions", async () => {
+test("full lifecycle covers all 55 actions", async () => {
   const ctx = setup();
   resetJwksCache();
   const covered = new Set();
@@ -311,6 +311,11 @@ test("full lifecycle covers all 54 actions", async () => {
   });
   assert.equal(wrongCode.status, 400);
   covered.add("otp_verify");
+  const claimBad = await call(ctx, "claim_guest_history", {
+    method: "POST", customer: t1, body: { phone: "0711111111", verification_id: "not-a-uuid" },
+  });
+  assert.equal(claimBad.status, 400);
+  covered.add("claim_guest_history");
   const resolveBad = await call(ctx, "admin_link_resolve", {
     method: "POST", admin, body: { link_id: "not-a-uuid", action: "link" },
   });
@@ -323,7 +328,7 @@ test("full lifecycle covers all 54 actions", async () => {
   covered.add("whatsapp_webhook");
 
   assert.deepEqual([...covered].sort(), [...ALL_ACTIONS].sort(), "every router action must be exercised");
-  assert.equal(covered.size, 54);
+  assert.equal(covered.size, 55);
 });
 
 test("create_booking rejects invalid input", async () => {

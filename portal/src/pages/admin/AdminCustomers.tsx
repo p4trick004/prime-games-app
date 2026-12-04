@@ -14,6 +14,9 @@ const LINK_TABS = ["pending", "linked", "rejected", "conflict"] as const;
 
 function EditCustomerModal({ customer, onClose, onSaved }: { customer: CustomerAgg; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
+  // Basic/guest is a lifecycle state owned by registration and booking, never
+  // an admin choice — admins may only move between Standard and Premium.
+  const tierLocked = customer.customer_tier === "basic";
   const [tier, setTier] = useState(customer.customer_tier);
   const [credit, setCredit] = useState(String(customer.credit_limit));
   const [status, setStatus] = useState(customer.customer_status);
@@ -23,7 +26,8 @@ function EditCustomerModal({ customer, onClose, onSaved }: { customer: CustomerA
   async function submit() {
     setBusy(true);
     try {
-      const body: Record<string, unknown> = { id: customer.id, customer_tier: tier, customer_status: status };
+      const body: Record<string, unknown> = { id: customer.id, customer_status: status };
+      if (!tierLocked) body.customer_tier = tier;
       // The backend forbids credit on non-premium tiers; only send a limit for premium.
       if (tier === "premium") body.credit_limit = Number(credit) || 0;
       if (notes.trim()) body.notes = notes.trim();
@@ -46,11 +50,16 @@ function EditCustomerModal({ customer, onClose, onSaved }: { customer: CustomerA
       </>}>
       <div className="field-row">
         <Field label="Tier">
-          <select value={tier} onChange={(e) => setTier(e.target.value as CustomerAgg["customer_tier"])}>
-            <option value="basic">Basic (guest)</option>
-            <option value="standard">Standard</option>
-            <option value="premium">Premium</option>
-          </select>
+          {tierLocked ? (
+            <select value="basic" disabled>
+              <option value="basic">Basic (guest) — assigned automatically</option>
+            </select>
+          ) : (
+            <select value={tier} onChange={(e) => setTier(e.target.value as CustomerAgg["customer_tier"])}>
+              <option value="standard">Standard</option>
+              <option value="premium">Premium</option>
+            </select>
+          )}
         </Field>
         <Field label="Standing">
           <select value={status} onChange={(e) => setStatus(e.target.value as CustomerAgg["customer_status"])}>
@@ -179,7 +188,9 @@ export function AdminCustomers() {
   const totals = useMemo(() => {
     const list = data.data?.customers ?? [];
     return {
-      count: list.length,
+      unique: new Set(list.map((c) => c.anchor_id ?? c.id)).size,
+      records: list.length,
+      guest: list.filter((c) => !c.auth_user_id).length,
       spend: list.reduce((s, c) => s + c.spend, 0),
       debt: list.reduce((s, c) => s + c.outstanding, 0),
       premium: list.filter((c) => c.customer_tier === "premium").length,
@@ -238,7 +249,7 @@ export function AdminCustomers() {
       </div>
 
       <div className="grid stats">
-        <StatCard label="Total customers" value={totals.count} sub={`${totals.premium} premium`} />
+        <StatCard label="Unique customers" value={totals.unique} sub={`${totals.records} records · ${totals.guest} guest · ${totals.premium} premium`} />
         <StatCard label="Lifetime spend" value={fmtTZS(totals.spend)} sub="Across all bookings" tone="green" />
         <StatCard label="Outstanding debt" value={fmtTZS(totals.debt)} sub="Model C — incurred obligations" tone={totals.debt > 0 ? "red" : "green"} />
         <StatCard label="Pending KYC" value={pendingKyc} sub="Documents awaiting review" tone={pendingKyc > 0 ? "gold" : "green"} />
@@ -258,7 +269,7 @@ export function AdminCustomers() {
             <div className="adm-search" style={{ width: "min(320px, 60vw)" }}>
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or phone…" aria-label="Search customers" />
             </div>
-            <span className="hint">{rows.length} customers · debt = incurred obligations; open = unpaid future bookings</span>
+            <span className="hint">{rows.length} records · {totals.unique} unique customers · debt = incurred obligations; open = unpaid future bookings</span>
           </div>
           {rows.length === 0 ? (
             <div className="empty"><strong>No customers yet</strong>Customers appear here once they place a booking.</div>
@@ -269,7 +280,11 @@ export function AdminCustomers() {
                 <tbody>
                   {rows.map((c) => (
                     <tr key={c.id}>
-                      <td><strong>{c.name}</strong><div style={{ color: "var(--dim)", fontSize: ".78rem" }} className="mono">{c.phone || "—"}</div></td>
+                      <td>
+                        <strong>{c.name}</strong>
+                        {c.alias_count > 1 ? <> <Badge tone="gold">{c.alias_count} records</Badge></> : null}
+                        <div style={{ color: "var(--dim)", fontSize: ".78rem" }} className="mono">{c.phone || "—"}</div>
+                      </td>
                       <td><Badge tone={TIER_TONE[c.customer_tier]}>{TIER_LABEL[c.customer_tier]}</Badge></td>
                       <td><Badge tone={CUSTOMER_STATUS_TONE[c.customer_status]}>{titleCase(c.customer_status)}</Badge></td>
                       <td className="mono">{c.customer_tier === "premium" ? fmtTZS(c.credit_limit) : "—"}</td>

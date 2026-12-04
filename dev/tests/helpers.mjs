@@ -22,6 +22,8 @@ export function setup(overrides = {}) {
     WHATSAPP_GRAPH_VERSION: "v21.0",
     WHATSAPP_OTP_TEMPLATE_NAME: "primegames_otp",
     WHATSAPP_OTP_TEMPLATE_LANG: "en_US",
+    WHATSAPP_NOTICE_TEMPLATE_NAME: "primegames_booking_notice",
+    WHATSAPP_NOTICE_TEMPLATE_LANG: "en_US",
     WHATSAPP_WEBHOOK_VERIFY_TOKEN: "test-webhook-token",
     OTP_HASH_PEPPER: "test-pepper-0123456789",
     ...overrides,
@@ -50,7 +52,7 @@ export function installJwksStub() {
     if (String(input).startsWith("https://graph.facebook.com/")) {
       const body = JSON.parse(init?.body ?? "{}");
       const code = body?.template?.components?.[0]?.parameters?.[0]?.text ?? null;
-      state.whatsapp.push({ to: body.to, code, url: String(input) });
+      state.whatsapp.push({ to: body.to, code, template: body?.template?.name ?? null, url: String(input) });
       return Response.json({ messages: [{ id: `wamid.test.${state.whatsapp.length}` }] });
     }
     return realFetch(input, init);

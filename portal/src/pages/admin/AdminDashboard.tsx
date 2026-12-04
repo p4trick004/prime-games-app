@@ -139,6 +139,7 @@ export function AdminDashboard() {
         <StatCard label="Total bookings" value={s.total_bookings} sub="All-time orders" />
         <StatCard label="Pending bookings" value={s.pending} sub="Awaiting confirmation" tone="gold" alert />
         <StatCard label="Active rentals" value={s.active} sub="Confirmed + delivered" tone="cyan" />
+        <StatCard label="Customers" value={s.customers_unique} sub={`${s.customers_records} records · ${s.customers_guest} guest`} tone={s.customer_conflicts > 0 ? "gold" : "cyan"} alert={s.customer_conflicts > 0} />
         <StatCard label="Revenue" value={fmtTZS(s.revenue)} sub={`${fmtTZS(s.revenue_today)} today`} tone="green" />
       </div>
       <div className="grid stats" style={{ marginTop: 16 }}>

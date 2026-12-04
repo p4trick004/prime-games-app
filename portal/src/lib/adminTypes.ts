@@ -170,6 +170,8 @@ export interface CustomerAgg {
   customer_status: CustomerStatus;
   auth_user_id: string | null;
   outstanding: number;
+  anchor_id: string;
+  alias_count: number;
 }
 
 export interface Rental {
@@ -245,6 +247,11 @@ export interface AdminStats {
   rentals_overdue: number;
   maintenance_open: number;
   incidents_open: number;
+  customers_unique: number;
+  customers_records: number;
+  customers_registered: number;
+  customers_guest: number;
+  customer_conflicts: number;
   risk: RiskSummaryRow[];
   refund_due: RefundDueItem[];
   refund_liability: number;

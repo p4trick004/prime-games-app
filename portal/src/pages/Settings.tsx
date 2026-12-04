@@ -26,6 +26,7 @@ const OTP_ERROR_TEXT: Record<string, string> = {
   phone_already_verified: "This number is already verified on another account.",
   phone_conflict: "This account already verified a different number. Contact support to change it.",
   customer_not_found: "Your member record isn't ready yet — try again in a moment.",
+  verification_invalid: "That verification expired — request a new code and confirm again.",
   unauthorized: "Session expired — sign in again.",
 };
 
@@ -59,6 +60,7 @@ export function Settings() {
   const [otpBusy, setOtpBusy] = useState(false);
   const [otpMsg, setOtpMsg] = useState<string | null>(null);
   const [otpErr, setOtpErr] = useState<string | null>(null);
+  const [claimPreview, setClaimPreview] = useState<{ id: string; records: number; bookings: number; needsReview: boolean } | null>(null);
   const [resendAt, setResendAt] = useState(0);
   const [tick, setTick] = useState(() => Date.now());
 
@@ -74,7 +76,7 @@ export function Settings() {
 
   async function sendOtp() {
     if (!phoneLooksValid(otpPhone)) { setOtpErr(OTP_ERROR_TEXT.invalid_phone); return; }
-    setOtpBusy(true); setOtpErr(null); setOtpMsg(null);
+    setOtpBusy(true); setOtpErr(null); setOtpMsg(null); setClaimPreview(null);
     try {
       const token = await accessToken();
       const res = await api<{ ok: boolean; expires_in: number; resend: boolean }>("otp_start", {
@@ -97,11 +99,38 @@ export function Settings() {
     setOtpBusy(true); setOtpErr(null);
     try {
       const token = await accessToken();
-      const res = await api<{ ok: boolean; verified: boolean; linked_customer_ids: string[]; needs_review: boolean }>("otp_verify", {
-        method: "POST", token, body: { phone: cleanPhone(otpPhone), code: otpCode.trim() },
+      // Verifying proves ownership only; nothing is attached until the customer
+      // reviews the preview and explicitly confirms the claim below.
+      const res = await api<{
+        ok: boolean; verified: boolean; verification_id: string;
+        claimable: { records: number; bookings: number }; needs_review: boolean;
+      }>("otp_verify", {
+        method: "POST", token, body: { phone: cleanPhone(otpPhone), code: otpCode.trim(), claim: false },
       });
       setOtpSent(false);
       setOtpCode("");
+      setClaimPreview({
+        id: res.verification_id,
+        records: res.claimable?.records ?? 0,
+        bookings: res.claimable?.bookings ?? 0,
+        needsReview: res.needs_review,
+      });
+    } catch (e) {
+      setOtpErr(otpErrorText(e));
+    } finally {
+      setOtpBusy(false);
+    }
+  }
+
+  async function claimHistory() {
+    if (!claimPreview) return;
+    setOtpBusy(true); setOtpErr(null);
+    try {
+      const token = await accessToken();
+      const res = await api<{ ok: boolean; linked_customer_ids: string[]; needs_review: boolean }>("claim_guest_history", {
+        method: "POST", token, body: { phone: cleanPhone(otpPhone), verification_id: claimPreview.id },
+      });
+      setClaimPreview(null);
       setOtpMsg(
         res.needs_review
           ? "Phone verified. More than one guest record matches this number — our team will review and attach the correct one before it appears in your history."
@@ -111,6 +140,7 @@ export function Settings() {
       );
       await refreshCustomer();
     } catch (e) {
+      if (e instanceof ApiError && e.message === "verification_invalid") setClaimPreview(null);
       setOtpErr(otpErrorText(e));
     } finally {
       setOtpBusy(false);
@@ -314,6 +344,30 @@ export function Settings() {
                 Number verified{customer?.phone ? ` · ${customer.phone}` : ""}
                 {identityCount > 1 ? ` · ${identityCount} linked records` : ""}
               </p>
+            ) : claimPreview ? (
+              <div style={{ marginTop: 10 }}>
+                <p style={{ fontSize: ".9rem", margin: 0 }}>
+                  <strong>{claimPreview.records}</strong> guest record{claimPreview.records === 1 ? "" : "s"} found under{" "}
+                  <span className="mono">{cleanPhone(otpPhone)}</span>
+                  {claimPreview.bookings > 0 ? <> · {claimPreview.bookings} booking{claimPreview.bookings === 1 ? "" : "s"}</> : null}.
+                </p>
+                <p style={{ color: "var(--dim)", fontSize: ".85rem", margin: "6px 0 10px" }}>
+                  {claimPreview.needsReview
+                    ? "Several names share this number. Claiming attaches the records to your account and flags the mismatch for our team to review — nothing is merged or deleted."
+                    : claimPreview.records > 0
+                      ? "Claiming attaches these past bookings and rentals to your account. References, amounts and documents stay exactly as they are."
+                      : "No previous guest bookings were found. Confirming verifies your number so future bookings under it attach to this account automatically."}
+                </p>
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  <button className="btn btn-primary btn-sm" type="button" disabled={otpBusy} onClick={() => void claimHistory()}>
+                    {otpBusy ? "Attaching…" : claimPreview.records > 0 ? `Confirm & attach ${claimPreview.records} record${claimPreview.records === 1 ? "" : "s"}` : "Confirm number"}
+                  </button>
+                  <button className="btn btn-ghost btn-sm" type="button" disabled={otpBusy}
+                    onClick={() => { setClaimPreview(null); setOtpMsg(null); setOtpErr(null); }}>
+                    Cancel
+                  </button>
+                </div>
+              </div>
             ) : otpSent ? (
               <>
                 <label className="field">

@@ -65,6 +65,11 @@ console.log("amina KYC: submitted + document uploaded privately");
 const aminaBooking = await call("create_booking", { customer: amina.access_token, body: { ...bookingBase, zone: "goba", name: "Amina Test", phone: "0712345678", address: "Test Street 1, Goba (harness)", id_number: "19900101-00001-00001-01", start_date: day(4), start_time: "10:00" } });
 console.log("amina booking:", JSON.stringify(aminaBooking).slice(0, 120));
 
+// Guest booking on the same number, placed without signing in: the claimable
+// history the Settings two-phase verification preview should report.
+const aminaGuest = await call("create_booking", { body: { ...bookingBase, name: "Amina Test", phone: "0712345678", address: "Guest Street 4, Goba (harness)", id_number: "19900101-00001-00001-01", start_date: day(6), start_time: "12:00" } });
+console.log("amina guest booking:", JSON.stringify(aminaGuest).slice(0, 120));
+
 const baraka = await signup("baraka@test.primegames.local", "TestPass456!", "Baraka Member", "0755123456");
 const barakaReg = await call("register_customer", { customer: baraka.access_token });
 console.log("baraka register:", `link_pending=${barakaReg.link_pending} link_id=${barakaReg.link_id}`);

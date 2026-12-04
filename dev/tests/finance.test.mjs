@@ -186,7 +186,7 @@ test("aggregation: outstanding is exact beyond the 5000-row page cap", async () 
 test("actor attribution: admin and guest actions land in audit rows", async () => {
   const ctx = setup();
   const token = await adminToken(ctx);
-  await seedCustomer(ctx);
+  await seedCustomer(ctx, { customer_tier: "standard" });
   const res = await call(ctx, "admin_customer_update", {
     method: "POST", admin: token, body: { id: CUST, customer_tier: "premium", credit_limit: 50000 },
   });

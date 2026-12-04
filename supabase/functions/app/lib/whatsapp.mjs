@@ -11,6 +11,8 @@ function cfg(env) {
     version: e("WHATSAPP_GRAPH_VERSION") || "v21.0",
     templateName: e("WHATSAPP_OTP_TEMPLATE_NAME") || "",
     templateLang: e("WHATSAPP_OTP_TEMPLATE_LANG") || "en_US",
+    noticeTemplateName: e("WHATSAPP_NOTICE_TEMPLATE_NAME") || "",
+    noticeTemplateLang: e("WHATSAPP_NOTICE_TEMPLATE_LANG") || "en_US",
     webhookVerifyToken: e("WHATSAPP_WEBHOOK_VERIFY_TOKEN") ?? "",
   };
 }
@@ -29,6 +31,38 @@ export function whatsappWebhookChallenge(env, params) {
     return { ok: true, challenge };
   }
   return { ok: false };
+}
+
+// Scenario A notice: a guest booking used a registered number. The template is
+// fixed text with no parameters (no ref, amounts or account details), and the
+// message is skipped entirely unless a notice template is configured.
+export async function sendWhatsappNotice(env, phone) {
+  const c = cfg(env);
+  if (!whatsappConfigured(env) || !c.noticeTemplateName) return { sent: false, skipped: true };
+  const url = `https://graph.facebook.com/${c.version}/${encodeURIComponent(c.phoneNumberId)}/messages`;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        authorization: `Bearer ${c.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        to: phone,
+        type: "template",
+        template: {
+          name: c.noticeTemplateName,
+          language: { code: c.noticeTemplateLang },
+        },
+      }),
+    });
+    if (!res.ok) return { sent: false, error: "send_failed", provider_status: res.status };
+    return { sent: true };
+  } catch {
+    return { sent: false, error: "send_failed" };
+  }
 }
 
 // Sends the OTP through an approved template with a single body parameter.
