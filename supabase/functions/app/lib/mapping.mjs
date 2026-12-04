@@ -50,6 +50,7 @@ export async function mapBookings(supabase, rows) {
       customer_phone: c?.phone ?? "",
       console_id: r?.console_id ?? null,
       unit_code: r?.console_id ? (consoles.get(r.console_id)?.unit_code ?? null) : null,
+      rental_id: r?.id ?? null,
       rental_status: r?.status ?? null,
       rental_start_at: r?.start_at ?? null,
       rental_expected_return_at: r?.expected_return_at ?? null,
@@ -105,6 +106,7 @@ export async function mapTransactions(supabase, rows) {
   if (rows.length === 0) return [];
   const customers = await mapById(supabase, "customers", rows.map((p) => p.customer_id), "id,full_name,phone");
   const bookings = await mapById(supabase, "bookings", rows.map((p) => p.booking_id), "id,ref");
+  const rentalRef = (id) => (id ? `R-${String(id).replace(/-/g, "").slice(0, 8).toUpperCase()}` : null);
   return rows.map((p) => {
     const c = customers.get(p.customer_id);
     return {
@@ -112,6 +114,8 @@ export async function mapTransactions(supabase, rows) {
       ref: p.ref,
       booking_id: p.booking_id ?? null,
       booking_ref: p.booking_id ? (bookings.get(p.booking_id)?.ref ?? null) : null,
+      rental_id: p.rental_id ?? null,
+      rental_ref: rentalRef(p.rental_id),
       customer_name: c?.full_name ?? "",
       customer_phone: c?.phone ?? null,
       amount: p.amount,

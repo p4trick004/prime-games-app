@@ -24,7 +24,7 @@ import {
   registerCustomer, requestGuestLink, approveLink, rejectLink, findGuestByPhone,
 } from "./lib/customers.mjs";
 import { appendPayment, aggregateOutstanding, revenueStats } from "./lib/ledger.mjs";
-import { assignRental, activateRental, returnRental, markOverdue, mapRentals } from "./lib/rentals.mjs";
+import { assignRental, activateRental, returnRental, markOverdue, settleLateFee, mapRentals } from "./lib/rentals.mjs";
 import { startPhoneVerification, verifyPhoneOtp, identityGroup, resolveConflict } from "./lib/identity.mjs";
 import { whatsappWebhookChallenge } from "./lib/whatsapp.mjs";
 import {
@@ -894,6 +894,28 @@ async function handleAdminRentalReturn(request, supabase) {
   }
 }
 
+// Settle a returned rental's late fee in full (one settled, rental-linked receipt).
+async function handleAdminRentalSettleLateFee(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || !UUID_RE.test(String(body.rental_id))) return bad();
+  if (body.method !== undefined && (typeof body.method !== "string" || !TXN_METHODS.includes(body.method))) return bad();
+  if (body.external_reference !== undefined
+    && (typeof body.external_reference !== "string" || body.external_reference.length > 200)) return bad();
+  if (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 1000)) return bad();
+  try {
+    const res = await settleLateFee(supabase, {
+      rental_id: body.rental_id,
+      method: body.method ?? "mpesa",
+      external_reference: typeof body.external_reference === "string" && body.external_reference.trim()
+        ? body.external_reference.trim() : null,
+      notes: typeof body.notes === "string" && body.notes.trim() ? body.notes.trim() : null,
+    });
+    return res.error ? json({ error: res.error }, res.status) : json(res);
+  } catch {
+    return failed();
+  }
+}
+
 async function handleAdminRentalOverdue(request, supabase) {
   const body = await readJsonBody(request);
   if (!body || !UUID_RE.test(String(body.rental_id))) return bad();
@@ -1339,6 +1361,19 @@ async function handleAdminTransactionCreate(request, supabase) {
   if (bk.invalid) return bad();
   const rl = optUuid(body.rental_id);
   if (rl.invalid) return bad();
+  // A late-fee receipt linked to a rental always goes through the full-settlement
+  // path so the amount is server-derived and only one settled row can exist.
+  if (body.kind === "late_fee" && rl.value) {
+    const feeRes = await settleLateFee(supabase, {
+      rental_id: rl.value,
+      method: body.method ?? "mpesa",
+      external_reference: typeof body.external_reference === "string" ? body.external_reference.slice(0, 200) : null,
+      notes: typeof body.notes === "string" ? body.notes.slice(0, 1000) : null,
+    });
+    if (feeRes.error) return json({ error: feeRes.error }, feeRes.status);
+    const [item] = await mapTransactions(supabase, [feeRes.item]);
+    return json({ ok: true, item, paid: feeRes.paid });
+  }
   const occurred = optIso(body.occurred_at);
   if (occurred.invalid) return bad();
   const res = await appendPayment(supabase, {
@@ -1562,6 +1597,7 @@ const ADMIN_POST = {
   admin_booking_confirm: handleAdminBookingConfirm,
   admin_rental_activate: handleAdminRentalActivate,
   admin_rental_return: handleAdminRentalReturn,
+  admin_rental_settle_late_fee: handleAdminRentalSettleLateFee,
   admin_rental_overdue: handleAdminRentalOverdue,
   admin_console_create: handleAdminConsoleCreate,
   admin_console_update: handleAdminConsoleUpdate,

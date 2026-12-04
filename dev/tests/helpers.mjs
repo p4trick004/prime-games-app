@@ -90,11 +90,15 @@ export async function seed(ctx, table, row) {
   return data;
 }
 
+// Fixture dates must stay in the future relative to the run (booking rules
+// reject past starts), so they are derived rather than hardcoded.
+const futureDay = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+
 export function bookingFields(customerId, over = {}) {
   return {
     id: crypto.randomUUID(), ref: makeRef(), customer_id: customerId,
     zone_key: "goba", address: "Test address 1", package_key: "starter", days: 1,
-    start_date: "2026-12-01", start_time: "10:00", id_type: "nida", id_number: "12345678",
+    start_date: futureDay(7), start_time: "10:00", id_type: "nida", id_number: "12345678",
     ec_name: "Emergency Contact", ec_phone: "255712345678", payment_method: "now",
     rental_amount: 25000, discount: 0, delivery_fee: 6000, total: 31000,
     ...over,
@@ -103,7 +107,7 @@ export function bookingFields(customerId, over = {}) {
 
 export const guestBookingBody = (over = {}) => ({
   package: "starter", zone: "goba", days: 1, name: "Guest Customer", phone: "0712345678",
-  address: "Test address 1", start_date: "2026-12-01", start_time: "10:00",
+  address: "Test address 1", start_date: futureDay(7), start_time: "10:00",
   id_type: "nida", id_number: "12345678", ec_name: "Emergency Contact", ec_phone: "0712345679",
   payment_method: "now", ...over,
 });

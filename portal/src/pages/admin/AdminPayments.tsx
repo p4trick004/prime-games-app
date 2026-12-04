@@ -7,6 +7,7 @@ import {
 } from "../../lib/adminLabels";
 import { Badge, StatCard } from "../../components/ui";
 import { Field, Modal, pingAlerts, useAsync, useToast } from "../../components/admin/AdminUi";
+import { SettleLateFeeModal, type LateFeeTarget } from "../../components/admin/SettleLateFeeModal";
 import { fmtTZS } from "../../lib/format";
 
 type Tab = "payments" | "returns" | "incidents";
@@ -16,12 +17,13 @@ const INCIDENT_KINDS = ["damage", "loss", "theft", "late_return", "malfunction",
 const SEVERITIES = ["low", "medium", "high", "critical"] as const;
 const INCIDENT_STATUSES = ["open", "investigating", "resolved", "waived"] as const;
 
-function RecordPaymentModal({ customers, bookings, onClose, onDone }: {
-  customers: CustomerAgg[]; bookings: Booking[]; onClose: () => void; onDone: () => void;
+function RecordPaymentModal({ customers, bookings, rentals, onClose, onDone }: {
+  customers: CustomerAgg[]; bookings: Booking[]; rentals: Rental[]; onClose: () => void; onDone: () => void;
 }) {
   const toast = useToast();
   const [customerId, setCustomerId] = useState("");
   const [bookingId, setBookingId] = useState("");
+  const [rentalId, setRentalId] = useState("");
   const [amount, setAmount] = useState("");
   const [kind, setKind] = useState<(typeof TXN_KINDS)[number]>("rental");
   const [method, setMethod] = useState<(typeof TXN_METHODS)[number]>("mpesa");
@@ -31,6 +33,15 @@ function RecordPaymentModal({ customers, bookings, onClose, onDone }: {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const feeRentals = rentals.filter((r) => (r.late_fee_due ?? 0) > 0);
+  const linked = feeRentals.find((r) => r.id === rentalId) ?? null;
+  // Linking a rental always settles its full outstanding fee server-side.
+  function pickRental(id: string) {
+    setRentalId(id);
+    const r = feeRentals.find((x) => x.id === id);
+    if (r) { setAmount(String(r.late_fee_due)); setKind("late_fee"); setStatus("settled"); }
+  }
+
   async function submit() {
     setBusy(true); setErr(null);
     try {
@@ -39,22 +50,26 @@ function RecordPaymentModal({ customers, bookings, onClose, onDone }: {
         body: {
           customer_id: customerId || undefined,
           booking_id: bookingId || undefined,
+          rental_id: rentalId || undefined,
           amount: Number(amount),
           kind, method, status,
           external_reference: extRef.trim() || undefined,
           notes: notes.trim() || undefined,
         },
       });
-      toast("Payment recorded in the ledger.");
+      toast(linked ? "Late fee settled and linked to the rental." : "Payment recorded in the ledger.");
       onDone(); onClose();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not record payment.");
+      const msg = e instanceof Error ? e.message : "";
+      setErr(msg === "late_fee_settled" ? "This rental's late fee is already settled."
+        : msg === "late_fee_none" ? "This rental has no late fee to settle."
+          : msg || "Could not record payment.");
     } finally {
       setBusy(false);
     }
   }
 
-  const valid = (customerId || bookingId) && Number.isInteger(Number(amount)) && Number(amount) > 0;
+  const valid = (customerId || bookingId || rentalId) && Number.isInteger(Number(amount)) && Number(amount) > 0;
   return (
     <Modal open title="Record payment" sub="Appends a receipt to the append-only ledger." onClose={onClose}
       footer={<>
@@ -73,10 +88,24 @@ function RecordPaymentModal({ customers, bookings, onClose, onDone }: {
           {bookings.map((b) => <option key={b.id} value={b.id}>{b.ref} · {b.customer_name} · {fmtTZS(b.total)}</option>)}
         </select>
       </Field>
+      {kind === "late_fee" ? (
+        <Field label="Rental (optional — settles that rental's late fee in full)">
+          <select value={rentalId} onChange={(e) => pickRental(e.target.value)}>
+            <option value="">No rental link</option>
+            {feeRentals.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.booking_ref ?? r.id.slice(0, 8)} · {r.customer_name} · {fmtTZS(r.late_fee_due)} due
+              </option>
+            ))}
+          </select>
+        </Field>
+      ) : null}
       <div className="field-row">
-        <Field label="Amount (TSh)"><input type="number" min={1} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
+        <Field label="Amount (TSh)">
+          <input type="number" min={1} value={amount} disabled={!!linked} onChange={(e) => setAmount(e.target.value)} />
+        </Field>
         <Field label="Type">
-          <select value={kind} onChange={(e) => setKind(e.target.value as (typeof TXN_KINDS)[number])}>
+          <select value={kind} disabled={!!linked} onChange={(e) => setKind(e.target.value as (typeof TXN_KINDS)[number])}>
             {TXN_KINDS.map((k) => <option key={k} value={k}>{titleCase(k)}</option>)}
           </select>
         </Field>
@@ -88,12 +117,13 @@ function RecordPaymentModal({ customers, bookings, onClose, onDone }: {
           </select>
         </Field>
         <Field label="Status">
-          <select value={status} onChange={(e) => setStatus(e.target.value as "settled" | "pending")}>
+          <select value={status} disabled={!!linked} onChange={(e) => setStatus(e.target.value as "settled" | "pending")}>
             <option value="settled">Settled</option>
             <option value="pending">Pending</option>
           </select>
         </Field>
       </div>
+      {linked ? <p className="hint" style={{ marginTop: 0 }}>Rental linked — the full {fmtTZS(linked.late_fee_due)} outstanding fee is settled in one settled receipt.</p> : null}
       <Field label="External reference (M-Pesa code, optional)"><input value={extRef} onChange={(e) => setExtRef(e.target.value)} placeholder="e.g. SFJ4K2L9" /></Field>
       <Field label="Notes (optional)"><input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
       {err ? <p className="form-error" role="alert">{err}</p> : null}
@@ -282,6 +312,7 @@ export function AdminPayments() {
   const [payOpen, setPayOpen] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
   const [correctFor, setCorrectFor] = useState<Transaction | null>(null);
+  const [settleFor, setSettleFor] = useState<LateFeeTarget | null>(null);
   const [incidentFor, setIncidentFor] = useState<Incident | null>(null);
   const [incidentOpen, setIncidentOpen] = useState(false);
   const reload = () => { setNonce((n) => n + 1); pingAlerts(); };
@@ -298,7 +329,17 @@ export function AdminPayments() {
   }, [nonce]);
 
   const settled = useMemo(() => (data.data?.txns ?? []).filter((t) => t.status === "settled").reduce((s, t) => s + t.amount, 0), [data.data]);
-  const pendingAmt = useMemo(() => (data.data?.txns ?? []).filter((t) => t.status === "pending").reduce((s, t) => s + t.amount, 0), [data.data]);
+  const rentalsById = useMemo(() => new Map((data.data?.rentals ?? []).map((r) => [r.id, r])), [data.data]);
+  // A returned rental's pending late-fee row is the obligation trace; once a
+  // settled receipt clears the rental's due, it is no longer pending.
+  const isClearedFee = (t: Transaction) => {
+    if (t.kind !== "late_fee" || t.status !== "pending" || !t.rental_id) return false;
+    return (rentalsById.get(t.rental_id)?.late_fee_due ?? 1) <= 0;
+  };
+  const pendingAmt = useMemo(
+    () => (data.data?.txns ?? []).filter((t) => t.status === "pending" && !isClearedFee(t)).reduce((s, t) => s + t.amount, 0),
+    [data.data, rentalsById],
+  );
   const openReturns = useMemo(() => (data.data?.rentals ?? []).filter((r) => r.status === "active" || r.status === "overdue").length, [data.data]);
   const openIncidents = useMemo(() => (data.data?.incidents ?? []).filter((i) => i.status === "open" || i.status === "investigating").length, [data.data]);
 
@@ -335,25 +376,36 @@ export function AdminPayments() {
         (data.data?.txns ?? []).length === 0 ? <div className="empty"><strong>No transactions</strong>Record the first payment to start the ledger.</div> : (
           <div className="table-wrap">
             <table className="data">
-              <thead><tr><th>Ref</th><th>Customer</th><th>Booking</th><th>Type</th><th>Method</th><th>Amount</th><th>Status</th><th>When</th><th></th></tr></thead>
+              <thead><tr><th>Ref</th><th>Customer</th><th>Booking</th><th>Rental</th><th>Type</th><th>Method</th><th>Amount</th><th>Status</th><th>When</th><th></th></tr></thead>
               <tbody>
-                {data.data!.txns.map((t) => (
-                  <tr key={t.id}>
-                    <td className="mono cyan">{t.ref}</td>
-                    <td><strong>{t.customer_name}</strong></td>
-                    <td className="mono">{t.booking_ref ?? "—"}</td>
-                    <td>{titleCase(t.kind)}</td>
-                    <td>{METHOD_LABEL[t.method] ?? titleCase(t.method)}</td>
-                    <td className="mono" style={{ color: t.amount < 0 ? "var(--red)" : undefined }}>{fmtTZS(t.amount)}</td>
-                    <td><Badge tone={TXN_STATUS_TONE[t.status]}>{titleCase(t.status)}</Badge></td>
-                    <td className="mono">{fmtDay(t.occurred_at)}</td>
-                    <td>
-                      {t.amount > 0 && t.status === "settled" ? (
-                        <button className="btn btn-ghost btn-sm" type="button" onClick={() => setCorrectFor(t)}>Reverse</button>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
+                {data.data!.txns.map((t) => {
+                  const feeRental = t.rental_id ? rentalsById.get(t.rental_id) : undefined;
+                  const canSettle = t.kind === "late_fee" && t.status === "pending" && (feeRental?.late_fee_due ?? 0) > 0;
+                  const shownStatus = isClearedFee(t) ? "settled" : t.status;
+                  return (
+                    <tr key={t.id}>
+                      <td className="mono cyan">{t.ref}</td>
+                      <td><strong>{t.customer_name}</strong></td>
+                      <td className="mono">{t.booking_ref ?? "—"}</td>
+                      <td className="mono">{t.rental_ref ?? "—"}</td>
+                      <td>{titleCase(t.kind)}</td>
+                      <td>{METHOD_LABEL[t.method] ?? titleCase(t.method)}</td>
+                      <td className="mono" style={{ color: t.amount < 0 ? "var(--red)" : undefined }}>{fmtTZS(t.amount)}</td>
+                      <td><Badge tone={TXN_STATUS_TONE[shownStatus]}>{titleCase(shownStatus)}</Badge></td>
+                      <td className="mono">{fmtDay(t.occurred_at)}</td>
+                      <td>
+                        <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          {canSettle && feeRental ? (
+                            <button className="btn btn-gold btn-sm" type="button" onClick={() => setSettleFor(feeRental)}>Settle</button>
+                          ) : null}
+                          {t.amount > 0 && t.status === "settled" ? (
+                            <button className="btn btn-ghost btn-sm" type="button" onClick={() => setCorrectFor(t)}>Reverse</button>
+                          ) : null}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -363,7 +415,7 @@ export function AdminPayments() {
       {tab === "returns" ? (
         (data.data?.rentals ?? []).length === 0 ? <div className="empty"><strong>No return cycles</strong>Hand a console over from Bookings &amp; Rentals to start a cycle.</div> : (
           <>
-            <p className="hint" style={{ margin: "10px 0" }}>Process returns from Bookings &amp; Rentals → Rentals (condition, late fee and console release are atomic).</p>
+            <p className="hint" style={{ margin: "10px 0" }}>End rentals from Bookings &amp; Rentals → Rentals (condition, late fee and console release are atomic). Settle a due late fee from its rental row or the pending Late fee row below.</p>
             <div className="table-wrap">
               <table className="data">
                 <thead><tr><th>Booking</th><th>Customer</th><th>Unit</th><th>Out since</th><th>Due back</th><th>Returned</th><th>State</th></tr></thead>
@@ -417,9 +469,10 @@ export function AdminPayments() {
         </>
       ) : null}
 
-      {payOpen ? <RecordPaymentModal customers={data.data?.customers ?? []} bookings={data.data?.bookings ?? []} onClose={() => setPayOpen(false)} onDone={reload} /> : null}
+      {payOpen ? <RecordPaymentModal customers={data.data?.customers ?? []} bookings={data.data?.bookings ?? []} rentals={data.data?.rentals ?? []} onClose={() => setPayOpen(false)} onDone={reload} /> : null}
       {refundOpen ? <RefundModal customers={data.data?.customers ?? []} onClose={() => setRefundOpen(false)} onDone={reload} /> : null}
       {correctFor ? <CorrectModal txn={correctFor} onClose={() => setCorrectFor(null)} onDone={reload} /> : null}
+      {settleFor ? <SettleLateFeeModal rental={settleFor} onClose={() => setSettleFor(null)} onDone={reload} /> : null}
       {incidentOpen ? <IncidentModal customers={data.data?.customers ?? []} incident={null} onClose={() => setIncidentOpen(false)} onDone={reload} /> : null}
       {incidentFor ? <IncidentModal customers={data.data?.customers ?? []} incident={incidentFor} onClose={() => setIncidentFor(null)} onDone={reload} /> : null}
     </>

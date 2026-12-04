@@ -16,6 +16,8 @@ export interface Rental {
   condition_out: string | null;
   condition_in: string | null;
   late_fee: number | null;
+  late_fee_settled: number;
+  late_fee_due: number;
   notes: string | null;
   created_at: string;
   customer_name: string;

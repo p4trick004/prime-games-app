@@ -70,6 +70,10 @@ export function Dashboard() {
   if (next) currentIds.add(next.id);
 
   const debt = outstanding ?? 0;
+  // Late fees live inside the aggregate balance; itemize them so the customer
+  // can see which returned rental produced the charge and what is still due.
+  const lateFeeRentals = rentals.filter((r) => (r.late_fee_due ?? 0) > 0);
+  const lateFeeDue = lateFeeRentals.reduce((s, r) => s + (r.late_fee_due ?? 0), 0);
   // Unpaid future bookings are commitments, not debt (Model C); they are
   // surfaced separately so nothing owed is ever hidden.
   const commitments = bookings.filter(
@@ -103,6 +107,14 @@ export function Dashboard() {
   }
   if (debt > 0) {
     notices.push({ id: "balance", title: `Outstanding balance ${fmtTZS(debt)}`, sub: "Settle with M-Pesa or at return", tone: "gold" });
+  }
+  if (lateFeeDue > 0) {
+    notices.push({
+      id: "late-fee",
+      title: `Late fee due ${fmtTZS(lateFeeDue)}`,
+      sub: `Across ${lateFeeRentals.length} returned rental${lateFeeRentals.length === 1 ? "" : "s"}`,
+      tone: "gold",
+    });
   }
   if (next) {
     notices.push({
@@ -158,6 +170,18 @@ export function Dashboard() {
         <div className="banner gold">
           <span className="ico">!</span>
           <p className="grow"><strong>Account link pending.</strong> Our team verifies ownership before eligible history appears here — nothing is merged or changed until then.</p>
+        </div>
+      ) : null}
+
+      {lateFeeDue > 0 ? (
+        <div className="banner gold">
+          <span className="ico">!</span>
+          <p className="grow">
+            <strong>Late fee due: {fmtTZS(lateFeeDue)}.</strong>{" "}
+            {lateFeeRentals.map((r) => `${r.booking_ref ?? "Rental"} · ${r.unit_code ?? "unit"} · ${fmtTZS(r.late_fee_due)}`).join(" — ")}.{" "}
+            Included in your outstanding balance — settle with M-Pesa or{" "}
+            <a href={`https://wa.me/${WHATSAPP_NUMBER}`} target="_blank" rel="noopener">message us on WhatsApp</a>.
+          </p>
         </div>
       ) : null}
 

@@ -203,6 +203,11 @@ export function createFakeSupabase() {
         if (t === "customers") checkCustomer(row);
         const dup = uniqueViolation(t, row, null);
         if (dup) return { data: null, error: dup };
+        // 0023: one settled late-fee receipt per rental.
+        if (t === "payments" && row.kind === "late_fee" && row.status === "settled" && row.rental_id
+          && tables.payments.some((p) => p.rental_id === row.rental_id && p.kind === "late_fee" && p.status === "settled")) {
+          return { data: null, error: err("23505", "duplicate payments_late_fee_settled_once") };
+        }
         if (t === "rentals") { try { checkRentalActive(row, null); } catch (e) { return { data: null, error: e }; } }
         tables[t].push(row);
         return { data: { ...row }, error: null };

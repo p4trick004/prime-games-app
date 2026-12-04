@@ -96,6 +96,8 @@ export interface Transaction {
   ref: string;
   booking_id: string | null;
   booking_ref: string | null;
+  rental_id: string | null;
+  rental_ref: string | null;
   customer_name: string;
   customer_phone: string | null;
   amount: number;
@@ -151,6 +153,7 @@ export interface Booking {
   notes: string | null;
   console_id: string | null;
   unit_code: string | null;
+  rental_id: string | null;
   rental_status: RentalStatus | null;
   rental_start_at: string | null;
   rental_expected_return_at: string | null;
@@ -193,6 +196,8 @@ export interface Rental {
   condition_out: string | null;
   condition_in: string | null;
   late_fee: number | null;
+  late_fee_settled: number;
+  late_fee_due: number;
   notes: string | null;
   created_at: string;
   customer_name: string;

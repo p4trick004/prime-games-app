@@ -189,6 +189,8 @@ export function buildRentalTable(rentals: Rental[]): RecordTable {
     rentalDuration(r),
     RENTAL_STATUS[r.status] ?? r.status,
     r.late_fee ?? 0,
+    r.late_fee_settled ?? 0,
+    r.late_fee_due ?? 0,
   ]);
   return {
     id: "rentals",
@@ -196,7 +198,7 @@ export function buildRentalTable(rentals: Rental[]): RecordTable {
     subtitle: "Console handovers and returns. Rental refs are short forms of the rental record id.",
     sections: [
       {
-        columns: ["Rental ref", "Booking ref", "Unit", "Package", "Start", "Due back", "Returned", "Duration", "Status", "Late fee"],
+        columns: ["Rental ref", "Booking ref", "Unit", "Package", "Start", "Due back", "Returned", "Duration", "Status", "Late fee", "Late fee paid", "Late fee due"],
         rows,
       },
     ],
@@ -236,6 +238,7 @@ export function buildSummaryTable(input: {
 
   const rentalSpend = bookings.filter((b) => b.status !== "cancelled").reduce((s, b) => s + b.total, 0);
   const lateFees = rentals.filter((r) => r.status !== "cancelled").reduce((s, r) => s + (r.late_fee ?? 0), 0);
+  const lateFeesDue = rentals.filter((r) => r.status !== "cancelled").reduce((s, r) => s + (r.late_fee_due ?? 0), 0);
   let received = 0;
   let refunded = 0;
   for (const p of payments) {
@@ -267,6 +270,7 @@ export function buildSummaryTable(input: {
         rows: [
           ["Rental expenditure (all bookings)", rentalSpend],
           ["Late fees", lateFees],
+          ["Late fees outstanding", lateFeesDue],
           ["Payments received", received],
           ["Refunds & adjustments", refunded],
           ["Net paid", received - refunded],

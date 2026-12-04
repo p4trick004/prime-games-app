@@ -44,6 +44,16 @@ const server = createServer(async (req, res) => {
   for await (const c of req) chunks.push(c);
   const bodyBuffer = Buffer.concat(chunks);
   if (await handleAuthStub(req, res, url, bodyBuffer)) return;
+  if (url.pathname === "/dev/backdate-rental" && req.method === "POST") {
+    // Harness-only: simulate a rental that came due hours ago so the return ->
+    // late fee -> settlement UI can be exercised without waiting.
+    const { rental_id, hours_late } = JSON.parse(bodyBuffer.toString("utf8") || "{}");
+    const rental = supabase._tables.rentals.find((r) => r.id === rental_id);
+    if (!rental) { res.writeHead(404).end("rental not found"); return; }
+    rental.expected_return_at = new Date(Date.now() - Number(hours_late ?? 6) * 3600000).toISOString();
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, rental }));
+    return;
+  }
   if (url.pathname === "/auth/v1/.well-known/jwks.json") {
     const jwks = await testJwksResponse();
     res.writeHead(jwks.status, Object.fromEntries(jwks.headers.entries()));

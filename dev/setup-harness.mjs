@@ -41,8 +41,9 @@ for (const [unit_code, model] of MODELS) {
 }
 console.log("consoles: 6 seeded");
 
+const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
 const bookingBase = {
-  package: "starter", days: 1, zone: "sinza", start_date: "2026-12-01", start_time: "14:00",
+  package: "starter", days: 1, zone: "sinza", start_date: day(3), start_time: "14:00",
   id_type: "nida", ec_name: "Guest Contact", ec_phone: "0755999888", payment_method: "now",
 };
 const guest = await call("create_booking", { body: { ...bookingBase, name: "Guest Baraka", phone: "0755123456", address: "Guest Street 9, Sinza (harness)", id_number: "19850202-00002-00002-02" } });
@@ -61,7 +62,7 @@ const upRes = await fetch(`${ORIGIN}/storage/v1/object/upload/sign/${up.bucket}/
 if (!upRes.ok) throw new Error(`upload -> ${upRes.status}`);
 await call("kyc_register", { customer: amina.access_token, body: { storage_path: up.storage_path, doc_type: "nida", mime_type: "image/png", file_name: "kyc-test.png", size_bytes: png.length } });
 console.log("amina KYC: submitted + document uploaded privately");
-const aminaBooking = await call("create_booking", { customer: amina.access_token, body: { ...bookingBase, zone: "goba", name: "Amina Test", phone: "0712345678", address: "Test Street 1, Goba (harness)", id_number: "19900101-00001-00001-01", start_date: "2026-12-02", start_time: "10:00" } });
+const aminaBooking = await call("create_booking", { customer: amina.access_token, body: { ...bookingBase, zone: "goba", name: "Amina Test", phone: "0712345678", address: "Test Street 1, Goba (harness)", id_number: "19900101-00001-00001-01", start_date: day(4), start_time: "10:00" } });
 console.log("amina booking:", JSON.stringify(aminaBooking).slice(0, 120));
 
 const baraka = await signup("baraka@test.primegames.local", "TestPass456!", "Baraka Member", "0755123456");

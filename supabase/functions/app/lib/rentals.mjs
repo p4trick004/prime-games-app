@@ -2,7 +2,8 @@
 // handover settles payment and starts the timer, and returns close the rental.
 // Each step runs as a single-transaction DB RPC (0013/0018): the credit gate,
 // console and booking updates commit or roll back together.
-import { CONSOLE_CONDITIONS, rpcFailure } from "./core.mjs";
+import { CONSOLE_CONDITIONS, TXN_METHODS, rpcFailure } from "./core.mjs";
+import { appendPayment } from "./ledger.mjs";
 import { mapById } from "./mapping.mjs";
 
 function validIsoOrNull(v) {
@@ -13,15 +14,31 @@ function validIsoOrNull(v) {
   return null;
 }
 
+// Settled late-fee receipts per rental (0023). Only the rentals that carry a
+// fee are queried, so the id list stays small.
+async function settledLateFees(supabase, rentalIds) {
+  const ids = [...new Set(rentalIds.filter(Boolean))];
+  const out = new Map();
+  if (ids.length === 0) return out;
+  const { data, error } = await supabase.from("payments")
+    .select("rental_id,amount").in("rental_id", ids).eq("kind", "late_fee").eq("status", "settled");
+  if (error || !Array.isArray(data)) throw new Error("database_request_failed");
+  for (const p of data) out.set(p.rental_id, (out.get(p.rental_id) ?? 0) + Number(p.amount ?? 0));
+  return out;
+}
+
 // rentals -> view with customer_name, booking_ref, unit_code (for admin/customer).
 export async function mapRentals(supabase, rows) {
   if (rows.length === 0) return [];
   const customers = await mapById(supabase, "customers", rows.map((r) => r.customer_id), "id,full_name,phone");
   const bookings = await mapById(supabase, "bookings", rows.map((r) => r.booking_id), "id,ref,package_key,days");
   const consoles = await mapById(supabase, "consoles", rows.map((r) => r.console_id), "id,unit_code");
+  const settled = await settledLateFees(supabase, rows.filter((r) => Number(r.late_fee ?? 0) > 0).map((r) => r.id));
   return rows.map((r) => {
     const c = customers.get(r.customer_id);
     const b = bookings.get(r.booking_id);
+    const fee = Number(r.late_fee ?? 0);
+    const paid = settled.get(r.id) ?? 0;
     return {
       ...r,
       customer_name: c?.full_name ?? "",
@@ -30,6 +47,8 @@ export async function mapRentals(supabase, rows) {
       package_key: b?.package_key ?? null,
       days: b?.days ?? null,
       unit_code: r.console_id ? (consoles.get(r.console_id)?.unit_code ?? null) : null,
+      late_fee_settled: paid,
+      late_fee_due: Math.max(0, fee - paid),
     };
   });
 }
@@ -106,8 +125,49 @@ export async function returnRental(supabase, input) {
   return { ok: true, rental: view };
 }
 
-export async function markOverdue(supabase, rentalId) {
-  const { data: rental, error } = await supabase.from("rentals").select("*").eq("id", rentalId).maybeSingle();
+// Settle a returned rental's late fee in full: appends one settled late_fee
+// receipt linked to the rental (0023 index makes a concurrent second attempt
+// fail instead of double-crediting). The pending obligation row stays as the
+// historical trace; only settled receipts offset customer_outstanding().
+export async function settleLateFee(supabase, input) {
+  const { data: rental, error } = await supabase.from("rentals").select("*").eq("id", input.rental_id).maybeSingle();
+  if (error) return { error: "database_request_failed", status: 503 };
+  if (!rental) return { error: "rental_not_found", status: 404 };
+  if (!TXN_METHODS.includes(input.method)) return { error: "invalid_input", status: 400 };
+
+  const fee = Number(rental.late_fee ?? 0);
+  if (!(fee > 0)) return { error: "late_fee_none", status: 409 };
+
+  let settled;
+  try { settled = (await settledLateFees(supabase, [rental.id])).get(rental.id) ?? 0; }
+  catch { return { error: "database_request_failed", status: 503 }; }
+  const due = fee - settled;
+  if (due <= 0) return { error: "late_fee_settled", status: 409 };
+
+  const res = await appendPayment(supabase, {
+    customer_id: rental.customer_id,
+    booking_id: rental.booking_id,
+    rental_id: rental.id,
+    amount: due,
+    kind: "late_fee",
+    method: input.method,
+    status: "settled",
+    external_reference: input.external_reference ?? null,
+    notes: input.notes ?? `Late fee settled in full (${due} TZS)`,
+    recorded_by: "admin",
+  });
+  if (res.error) {
+    // A concurrent settle wins the unique index; report it as already settled.
+    let after = settled;
+    try { after = (await settledLateFees(supabase, [rental.id])).get(rental.id) ?? settled; } catch { /* keep */ }
+    if (fee - after <= 0) return { error: "late_fee_settled", status: 409 };
+    return res;
+  }
+  const [view] = await mapRentals(supabase, [rental]);
+  return { ok: true, rental: view, item: res.row, paid: due };
+}
+
+export async function markOverdue(supabase, rentalId) {  const { data: rental, error } = await supabase.from("rentals").select("*").eq("id", rentalId).maybeSingle();
   if (error) throw new Error("database_request_failed");
   if (!rental) return { error: "rental_not_found", status: 404 };
   if (rental.status !== "active") return { error: "rental_not_active", status: 409 };

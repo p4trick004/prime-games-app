@@ -7,6 +7,8 @@ import { setup, call, adminToken, seed, bookingFields, guestBookingBody } from "
 
 const CUST = "aaaaaaaa-0000-4000-8000-000000000001";
 const CONSOLE = "cccccccc-0000-4000-8000-000000000001";
+// Future-relative so the booking-rules validation never rejects the fixture.
+const RETURN_AT = new Date(Date.now() + 5 * 86400000).toISOString();
 
 async function seedCustomer(ctx, over = {}) {
   await seed(ctx, "customers", {
@@ -53,7 +55,7 @@ test("credit gate: over-limit activation fails 402 and rolls back atomically", a
   const booking = await seed(ctx, "bookings", bookingFields(CUST, { status: "confirmed", payment_status: "unpaid", total: 31000 }));
   const assign = await call(ctx, "admin_booking_confirm", {
     method: "POST", admin: token,
-    body: { booking_id: booking.id, console_id: CONSOLE, expected_return_at: "2026-12-02T10:00:00Z", condition_out: "good" },
+    body: { booking_id: booking.id, console_id: CONSOLE, expected_return_at: RETURN_AT, condition_out: "good" },
   });
   assert.equal(assign.status, 200, JSON.stringify(assign.body));
   assert.equal(assign.body.rental.status, "scheduled");
@@ -81,7 +83,7 @@ test("credit gate: settled booking allows Basic activation; other unpaid future 
   await seed(ctx, "bookings", bookingFields(CUST, { status: "pending", payment_status: "unpaid", total: 50000, start_date: "2026-12-20" }));
   const assign = await call(ctx, "admin_booking_confirm", {
     method: "POST", admin: token,
-    body: { booking_id: booking.id, console_id: CONSOLE, expected_return_at: "2026-12-02T10:00:00Z", condition_out: "good" },
+    body: { booking_id: booking.id, console_id: CONSOLE, expected_return_at: RETURN_AT, condition_out: "good" },
   });
   assert.equal(assign.status, 200, JSON.stringify(assign.body));
   const pay = await call(ctx, "admin_booking_update", { method: "POST", admin: token, body: { id: booking.id, payment_status: "paid" } });
@@ -105,7 +107,7 @@ test("credit gate: premium credit limit carries an unpaid activation", async () 
   const booking = await seed(ctx, "bookings", bookingFields(CUST, { status: "confirmed", payment_status: "unpaid", total: 31000 }));
   const assign = await call(ctx, "admin_booking_confirm", {
     method: "POST", admin: token,
-    body: { booking_id: booking.id, console_id: CONSOLE, expected_return_at: "2026-12-02T10:00:00Z", condition_out: "good" },
+    body: { booking_id: booking.id, console_id: CONSOLE, expected_return_at: RETURN_AT, condition_out: "good" },
   });
   assert.equal(assign.status, 200, JSON.stringify(assign.body));
   const res = await call(ctx, "admin_rental_activate", {

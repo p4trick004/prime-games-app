@@ -1,4 +1,4 @@
-// End-to-end lifecycle exercising ALL 57 router actions against the local fake,
+// End-to-end lifecycle exercising ALL 58 router actions against the local fake,
 // with a coverage assertion so a new/removed action fails this suite.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -12,6 +12,15 @@ const U1 = "11111111-1111-4111-8111-111111111111"; // fresh member
 const U2 = "22222222-2222-4222-8222-222222222222"; // claims the guest identity
 const U3 = "33333333-3333-4333-8333-333333333333"; // link rejected
 
+// Rental windows must stay in the future relative to the run (booking rules).
+const at = (days, hour) => {
+  const d = new Date(Date.now() + days * 86400000);
+  d.setUTCHours(hour, 0, 0, 0);
+  return d.toISOString();
+};
+const RETURN_A = at(5, 10);
+const RETURN_B = at(5, 12);
+
 const ALL_ACTIONS = [
   "my_bookings", "auth_me", "my_rentals", "my_payments",
   "create_booking", "booking_payment_complete", "track_booking", "register_customer", "link_guest", "otp_start", "otp_verify", "whatsapp_webhook", "kyc_submit", "kyc_upload_url", "kyc_register",
@@ -20,14 +29,14 @@ const ALL_ACTIONS = [
   "admin_rentals", "admin_consoles", "admin_console_location", "admin_console_detail", "admin_maintenance", "admin_games", "admin_transactions",
   "admin_incidents", "admin_kyc", "admin_kyc_url",
   "admin_booking_update", "admin_customer_update", "admin_link_approve", "admin_link_reject", "admin_link_resolve",
-  "admin_booking_confirm", "admin_rental_activate", "admin_rental_return", "admin_rental_overdue",
+  "admin_booking_confirm", "admin_rental_activate", "admin_rental_return", "admin_rental_settle_late_fee", "admin_rental_overdue",
   "admin_console_create", "admin_console_update", "admin_console_retire", "admin_maintenance_create", "admin_maintenance_update",
   "admin_console_accessories_set", "admin_console_media_upload_url", "admin_console_media_register", "admin_console_media_remove",
   "admin_game_create", "admin_game_update", "admin_transaction_create", "admin_transaction_update",
   "admin_refund", "admin_incident_create", "admin_incident_update", "admin_kyc_verify",
 ];
 
-test("full lifecycle covers all 57 actions", async () => {
+test("full lifecycle covers all 58 actions", async () => {
   const ctx = setup();
   resetJwksCache();
   const covered = new Set();
@@ -118,7 +127,7 @@ test("full lifecycle covers all 57 actions", async () => {
   // A unit under an open ticket cannot be assigned to a booking.
   const blocked = await call(ctx, "admin_booking_confirm", {
     method: "POST", admin,
-    body: { booking_id: guestBookingId, console_id: consoleId, expected_return_at: "2026-12-03T10:00:00Z" },
+    body: { booking_id: guestBookingId, console_id: consoleId, expected_return_at: RETURN_A },
   });
   assert.equal(blocked.status, 409);
   assert.equal(blocked.body.error, "console_in_maintenance");
@@ -179,7 +188,7 @@ test("full lifecycle covers all 57 actions", async () => {
 
   const confirmed = await post("admin_booking_confirm", {
     booking_id: guestBookingId, console_id: consoleId,
-    expected_return_at: "2026-12-03T10:00:00Z", condition_out: "good", notes: "2 controllers",
+    expected_return_at: RETURN_A, condition_out: "good", notes: "2 controllers",
   }, A);
   assert.equal(confirmed.rental.status, "scheduled", "confirming reserves the unit, no timer yet");
   const confirmedRow = (await hit("admin_bookings", A)).items.find((b) => b.id === guestBookingId);
@@ -188,10 +197,10 @@ test("full lifecycle covers all 57 actions", async () => {
   assert.equal(confirmedRow.rental_status, "scheduled");
   const reassigned = await post("admin_booking_confirm", {
     booking_id: guestBookingId, console_id: consoleId,
-    expected_return_at: "2026-12-03T12:00:00Z", condition_out: "excellent",
+    expected_return_at: RETURN_B, condition_out: "excellent",
   }, A);
   assert.equal(reassigned.rental.id, confirmed.rental.id, "re-confirming updates the same reservation");
-  assert.equal(reassigned.rental.expected_return_at, "2026-12-03T12:00:00.000Z");
+  assert.equal(reassigned.rental.expected_return_at, RETURN_B);
 
   // --- guest tracking by ref + phone ---
   const tracked = await post("track_booking", { ref: guest.booking.ref, phone: "0712345678" });
@@ -214,7 +223,7 @@ test("full lifecycle covers all 57 actions", async () => {
   assert.equal(handover.rental.status, "active");
   assert.ok(handover.rental.start_at, "handover stamps the timer start");
   assert.ok(Math.abs(Date.parse(handover.rental.start_at) - Date.now()) < 60000, "timer starts now");
-  assert.equal(handover.rental.expected_return_at, "2026-12-03T12:00:00.000Z");
+  assert.equal(handover.rental.expected_return_at, RETURN_B);
   const rentalId = handover.rental.id;
   const paidRow = (await hit("admin_bookings", A)).items.find((b) => b.id === guestBookingId);
   assert.equal(paidRow.payment_status, "paid", "handover settles the remaining balance");
@@ -284,6 +293,11 @@ test("full lifecycle covers all 57 actions", async () => {
   assert.equal(stats.stats.total_bookings, 3);
   assert.ok(Array.isArray(stats.stats.risk), "risk registry comes from ledger-derived groups");
 
+  // Settle the returned rental's late fee in full (rental-linked receipt).
+  const settledFee = await post("admin_rental_settle_late_fee", { rental_id: rentalId, method: "cash" }, A);
+  assert.equal(settledFee.paid, 2000);
+  assert.equal(settledFee.rental.late_fee_due, 0);
+
   // --- Phase 5: OTP endpoints + webhook handshake + conflict review route ---
   const started = await post("otp_start", { phone: "0711111111" }, { customer: t1 });
   assert.equal(started.ok, true);
@@ -305,7 +319,7 @@ test("full lifecycle covers all 57 actions", async () => {
   covered.add("whatsapp_webhook");
 
   assert.deepEqual([...covered].sort(), [...ALL_ACTIONS].sort(), "every router action must be exercised");
-  assert.equal(covered.size, 57);
+  assert.equal(covered.size, 58);
 });
 
 test("create_booking rejects invalid input", async () => {
@@ -384,7 +398,7 @@ test("confirming reserves a unit; cancelling releases it; activation needs an as
 
   const assigned = await call(ctx, "admin_booking_confirm", {
     method: "POST", admin,
-    body: { booking_id: bookingId, console_id: consoleId, expected_return_at: "2026-12-04T10:00:00Z" },
+    body: { booking_id: bookingId, console_id: consoleId, expected_return_at: RETURN_A },
   });
   assert.equal(assigned.status, 200);
   assert.equal(assigned.body.rental.status, "scheduled");
@@ -406,7 +420,7 @@ test("confirming reserves a unit; cancelling releases it; activation needs an as
 
   const reassign = await call(ctx, "admin_booking_confirm", {
     method: "POST", admin,
-    body: { booking_id: bookingId, console_id: consoleId, expected_return_at: "2026-12-04T10:00:00Z" },
+    body: { booking_id: bookingId, console_id: consoleId, expected_return_at: RETURN_A },
   });
   assert.equal(reassign.status, 409);
   assert.equal(reassign.body.error, "booking_not_assignable");

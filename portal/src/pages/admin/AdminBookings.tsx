@@ -8,6 +8,7 @@ import {
 } from "../../lib/adminLabels";
 import { Badge, Timer } from "../../components/ui";
 import { Field, Modal, pingAlerts, useAsync, useToast } from "../../components/admin/AdminUi";
+import { SettleLateFeeModal, type LateFeeTarget } from "../../components/admin/SettleLateFeeModal";
 import { fmtTZS, returnDateTime, toDateTimeInput } from "../../lib/format";
 
 const TABS: ("all" | BookingStatus)[] = ["all", "pending", "confirmed", "delivered", "completed", "cancelled"];
@@ -199,7 +200,18 @@ function returnError(e: unknown): string {
   return e instanceof Error ? e.message : "Return failed.";
 }
 
-function ReturnModal({ rental, onClose, onDone }: { rental: Rental; onClose: () => void; onDone: () => void }) {
+// The end-rental dialog works from either row source: the Rentals tab (full
+// rental) or a delivered/overdue booking row (rental fields mapped on the booking).
+type ReturnTarget = {
+  id: string;
+  booking_ref: string | null;
+  customer_name: string;
+  unit_code: string | null;
+  expected_return_at: string | null;
+  status: RentalStatus;
+};
+
+function ReturnModal({ rental, onClose, onDone }: { rental: ReturnTarget; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   // Blank means "use server time at confirmation" — the default path.
   const [entered, setEntered] = useState("");
@@ -234,7 +246,7 @@ function ReturnModal({ rental, onClose, onDone }: { rental: Rental; onClose: () 
           notes: notes.trim() || undefined,
         },
       });
-      toast(`${rental.booking_ref ?? "Rental"} returned — console freed, booking completed${fee > 0 ? `, ${fmtTZS(fee)} late fee pending` : ""}.`);
+      toast(`${rental.booking_ref ?? "Rental"} closed — console freed, booking completed${fee > 0 ? `, ${fmtTZS(fee)} late fee pending` : ""}.`);
       onDone(); onClose();
     } catch (e) {
       setErr(returnError(e));
@@ -295,7 +307,8 @@ export function AdminBookings() {
   const [busy, setBusy] = useState<string | null>(null);
   const [assignFor, setAssignFor] = useState<Booking | null>(null);
   const [activateFor, setActivateFor] = useState<Booking | null>(null);
-  const [returnFor, setReturnFor] = useState<Rental | null>(null);
+  const [returnFor, setReturnFor] = useState<ReturnTarget | null>(null);
+  const [settleFor, setSettleFor] = useState<LateFeeTarget | null>(null);
   const [offset, setOffset] = useState(0);
   const [pages, setPages] = useState<Booking[][]>([]);
 
@@ -442,6 +455,13 @@ export function AdminBookings() {
                           {b.status === "confirmed" && !b.unit_code ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setAssignFor(b)}>Assign unit</button> : null}
                           {b.status === "confirmed" && b.unit_code ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setActivateFor(b)}>Hand over</button> : null}
                           {b.status === "confirmed" && b.unit_code ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => setAssignFor(b)}>Change unit</button> : null}
+                          {b.rental_id && (b.rental_status === "active" || b.rental_status === "overdue") ? (
+                            <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setReturnFor({
+                              id: b.rental_id!, booking_ref: b.ref, customer_name: b.customer_name,
+                              unit_code: b.unit_code, expected_return_at: b.rental_expected_return_at,
+                              status: b.rental_status!,
+                            })}>End rental</button>
+                          ) : null}
                           {b.status === "pending" || b.status === "confirmed" ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => setStatus(b, "cancelled")}>Cancel</button> : null}
                           {b.status !== "cancelled" ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => togglePaid(b)}>{b.payment_status === "paid" ? "Unpay" : "Mark paid"}</button> : null}
                         </span>
@@ -493,11 +513,19 @@ export function AdminBookings() {
                         )}
                       </td>
                       <td className="mono">{fmtStamp(r.actual_return_at)}</td>
-                      <td className="mono">{r.late_fee ? fmtTZS(r.late_fee) : "—"}</td>
+                      <td className="mono">
+                        {r.late_fee ? fmtTZS(r.late_fee) : "—"}
+                        {r.late_fee_due > 0 ? (
+                          <div><Badge tone="gold">{fmtTZS(r.late_fee_due)} due</Badge></div>
+                        ) : r.late_fee ? (
+                          <div><Badge tone="green">Settled</Badge></div>
+                        ) : null}
+                      </td>
                       <td><Badge tone={RENTAL_STATUS_TONE[r.status]}>{RENTAL_STATUS_LABEL[r.status]}</Badge></td>
                       <td>
                         <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                          {r.status === "active" || r.status === "overdue" ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setReturnFor(r)}>Return</button> : null}
+                          {r.status === "active" || r.status === "overdue" ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setReturnFor(r)}>End rental</button> : null}
+                          {(r.late_fee_due ?? 0) > 0 ? <button className="btn btn-gold btn-sm" disabled={!!busy} onClick={() => setSettleFor(r)}>Settle late fee</button> : null}
                           {r.status === "active" ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => markOverdue(r)}>Mark overdue</button> : null}
                         </span>
                       </td>
@@ -513,6 +541,7 @@ export function AdminBookings() {
       {assignFor ? <AssignModal booking={assignFor} onClose={() => setAssignFor(null)} onDone={reload} /> : null}
       {activateFor ? <ActivateModal booking={activateFor} onClose={() => setActivateFor(null)} onDone={reload} /> : null}
       {returnFor ? <ReturnModal rental={returnFor} onClose={() => setReturnFor(null)} onDone={reload} /> : null}
+      {settleFor ? <SettleLateFeeModal rental={settleFor} onClose={() => setSettleFor(null)} onDone={reload} /> : null}
     </>
   );
 }
