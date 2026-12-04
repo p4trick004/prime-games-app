@@ -94,9 +94,6 @@ export const CONSOLE_STATUSES = ["available", "rented", "maintenance", "retired"
 export const CONSOLE_CONDITIONS = ["excellent", "good", "fair", "poor"];
 export const MAINT_STATUSES = ["open", "in_progress", "resolved"];
 export const MAINT_PRIORITIES = ["low", "medium", "high", "critical"];
-export const GAME_STATUSES = ["available", "rented", "retired"];
-export const GAME_PLATFORMS = ["ps5", "ps4"];
-export const GAME_FORMATS = ["disc", "digital"];
 // payments.kind adds 'adjustment' (append-only corrections); the legacy UI treats kind as free text.
 export const TXN_METHODS = ["mpesa", "cod", "cash", "bank"];
 export const TXN_KINDS = ["rental", "deposit", "refund", "damage_fee", "late_fee", "adjustment", "other"];

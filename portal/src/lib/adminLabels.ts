@@ -1,5 +1,5 @@
 import type {
-  BookingStatus, ConsoleStatus, ConditionGrade, CustomerStatus, CustomerTier, GameStatus,
+  BookingStatus, ConsoleStatus, ConditionGrade, CustomerStatus, CustomerTier,
   IncidentSeverity, IncidentStatus, KycDocStatus, LinkStatus, MaintPriority, MaintStatus,
   PaymentStatus, RentalStatus, TxnStatus,
 } from "./adminTypes";
@@ -26,9 +26,6 @@ export const MAINT_STATUS_TONE: Record<MaintStatus, Tone> = {
 };
 export const PRIORITY_TONE: Record<MaintPriority | IncidentSeverity, Tone> = {
   low: "gray", medium: "cyan", high: "gold", critical: "red",
-};
-export const GAME_STATUS_TONE: Record<GameStatus, Tone> = {
-  available: "green", rented: "cyan", retired: "gray",
 };
 export const TXN_STATUS_TONE: Record<TxnStatus, Tone> = {
   settled: "green", pending: "gold", failed: "red", refunded: "gray",

@@ -82,7 +82,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [paid, setPaid] = useState(false);
+  const [claimed, setClaimed] = useState(false);
   const [payBusy, setPayBusy] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
 
@@ -287,17 +287,17 @@ export function BookingDialog({ onClose, onBooked }: Props) {
   }
 
   async function completePayment() {
-    if (!success || payBusy || paid) return;
+    if (!success || payBusy || claimed) return;
     setPayBusy(true);
     setPayError(null);
     try {
       const token = await accessToken();
-      const res = await api<{ booking: { payment_status: string } }>("booking_payment_complete", {
+      const res = await api<{ booking: { payment_status: string; payment_claimed_at?: string | null } }>("booking_payment_complete", {
         method: "POST",
         token,
         body: { ref: success.ref, phone: cleanPhone(phone) },
       });
-      if (res.booking?.payment_status === "paid") setPaid(true);
+      if (res.booking?.payment_status === "paid" || res.booking?.payment_claimed_at) setClaimed(true);
     } catch {
       setPayError("We couldn't record your payment. Try again, or message us on WhatsApp and we'll match it.");
     } finally {
@@ -380,7 +380,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                 Your reference is <span className="mono cyan">{success.ref}</span> — keep it for any questions.
               </p>
               <div className="bd-success-card">
-                <Badge tone={paid ? "gold" : "green"}>{paid ? "PAYMENT RECEIVED" : "PENDING APPROVAL"}</Badge>
+                <Badge tone={claimed ? "gold" : "green"}>{claimed ? "PAYMENT NOTED" : "PENDING APPROVAL"}</Badge>
                 <p>
                   We've received your booking and will review and confirm it within 30 minutes (8:00–22:00 EAT).
                   Your emergency contact has been notified that you listed them.
@@ -390,10 +390,10 @@ export function BookingDialog({ onClose, onBooked }: Props) {
               </div>
               {success.paymentMethod === "now" && success.merchant ? (
                 <div className="bd-paynow">
-                  <p className="bd-eyebrow">{paid ? "PAYMENT COMPLETE" : "PAY NOW WITH M-PESA"}</p>
+                  <p className="bd-eyebrow">{claimed ? "PAYMENT NOTED" : "PAY NOW WITH M-PESA"}</p>
                   <p className="bd-paynow-inst">
-                    {paid
-                      ? "Thanks — your payment is recorded. We'll match it and confirm your booking shortly."
+                    {claimed
+                      ? "Thanks — we've noted your payment. We'll confirm it when we hand over your console."
                       : "Open M-Pesa → Lipa kwa M-Pesa and pay the total into this merchant till, then tap Payment complete."}
                   </p>
                   <dl className="bd-paynow-rows">
@@ -401,9 +401,9 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                     <div><dt>Registered name</dt><dd>{success.merchant.name}</dd></div>
                     <div><dt>Amount</dt><dd className="mono gold">{fmtTZS(success.total)}</dd></div>
                   </dl>
-                  {paid ? null : (
+                  {claimed ? null : (
                     <button className="btn btn-primary btn-block" type="button" onClick={() => void completePayment()} disabled={payBusy}>
-                      {payBusy ? "Recording payment…" : "I've completed payment"}
+                      {payBusy ? "Noting payment…" : "I've completed payment"}
                     </button>
                   )}
                   {payError ? <p className="field-error" role="alert">{payError}</p> : null}

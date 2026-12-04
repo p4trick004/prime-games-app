@@ -105,7 +105,7 @@ test("pay-now bookings return the merchant till", async () => {
   assert.equal(cod.body.pay_to, undefined);
 });
 
-test("payment complete marks the pay-now booking paid", async () => {
+test("payment complete records the M-Pesa claim without a receipt", async () => {
   const ctx = setup();
   const created = await book(ctx, { payment_method: "now" });
   const ref = created.body.booking.ref;
@@ -114,10 +114,15 @@ test("payment complete marks the pay-now booking paid", async () => {
   assert.equal((await call(ctx, "booking_payment_complete", { method: "POST", body: { ref: "PG-ZZZZZZ", phone: "0712345678" } })).status, 404);
   const done = await call(ctx, "booking_payment_complete", { method: "POST", body: { ref, phone: "0712345678" } });
   assert.equal(done.status, 200);
-  assert.equal(done.body.booking.payment_status, "paid");
-  assert.equal(ctx.supabase._tables.bookings.find((b) => b.ref === ref).payment_status, "paid");
+  assert.equal(done.body.booking.payment_status, "unpaid");
+  assert.ok(done.body.booking.payment_claimed_at);
+  const row = ctx.supabase._tables.bookings.find((b) => b.ref === ref);
+  assert.equal(row.payment_status, "unpaid", "the tap never records a receipt");
+  assert.ok(row.payment_claimed_at);
+  assert.equal(ctx.supabase._tables.payments.filter((p) => p.booking_id === row.id).length, 0, "receipts are recorded at handover");
   const again = await call(ctx, "booking_payment_complete", { method: "POST", body: { ref, phone: "0712345678" } });
-  assert.equal(again.body.already_paid, true);
+  assert.equal(again.body.already_claimed, true);
+  assert.equal(again.body.booking.payment_claimed_at, row.payment_claimed_at, "the claim timestamp is not overwritten");
 });
 
 test("a cancelled booking cannot be paid", async () => {

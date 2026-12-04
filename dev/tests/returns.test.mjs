@@ -99,8 +99,8 @@ test("return: 3h20 is TZS 6,000", async () => {
 test("overdue: rental stays active/overdue until physically returned", async () => {
   const ctx = setup();
   const f = await fixture(ctx, { expectedOffset: -3 * HOUR });
-  const owed = await call(ctx, "admin_rental_overdue", { method: "POST", admin: f.token, body: { rental_id: f.rentalId } });
-  assert.equal(owed.status, 200);
+  // The pg_cron sweep (0019) flips past-due rentals; emulate it here.
+  rentalOf(ctx, f.rentalId).status = "overdue";
   assert.equal(rentalOf(ctx, f.rentalId).status, "overdue");
   assert.equal(rentalOf(ctx, f.rentalId).late_fee, 0, "no fee is charged merely because it is overdue");
   assert.equal(feeRows(ctx, f.rentalId).length, 0, "no ledger row before return");

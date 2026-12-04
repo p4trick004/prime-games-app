@@ -4,8 +4,6 @@ export type ConsoleStatus = "available" | "rented" | "maintenance" | "retired";
 export type ConditionGrade = "excellent" | "good" | "fair" | "poor";
 export type MaintStatus = "open" | "in_progress" | "resolved";
 export type MaintPriority = "low" | "medium" | "high" | "critical";
-export type GameStatus = "available" | "rented" | "retired";
-export type GamePlatform = "ps5" | "ps4";
 export type TxnStatus = "settled" | "pending" | "failed" | "refunded";
 export type IncidentStatus = "open" | "investigating" | "resolved" | "waived";
 export type IncidentSeverity = "low" | "medium" | "high" | "critical";
@@ -80,17 +78,6 @@ export interface MaintenanceRecord {
   created_at: string;
 }
 
-export interface Game {
-  id: string;
-  title: string;
-  platform: GamePlatform;
-  genre: string | null;
-  media_format: string | null;
-  cover_url: string | null;
-  status: GameStatus;
-  created_at: string;
-}
-
 export interface Transaction {
   id: string;
   ref: string;
@@ -150,6 +137,7 @@ export interface Booking {
   total: number;
   status: BookingStatus;
   payment_status: PaymentStatus;
+  payment_claimed_at: string | null;
   notes: string | null;
   console_id: string | null;
   unit_code: string | null;
@@ -256,8 +244,6 @@ export interface AdminStats {
   consoles_retired: number;
   rentals_overdue: number;
   maintenance_open: number;
-  games_total: number;
-  games_available: number;
   incidents_open: number;
   risk: RiskSummaryRow[];
   refund_due: RefundDueItem[];

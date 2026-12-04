@@ -26,17 +26,17 @@ const ALL_ACTIONS = [
   "create_booking", "booking_payment_complete", "track_booking", "register_customer", "link_guest", "otp_start", "otp_verify", "whatsapp_webhook", "kyc_submit", "kyc_upload_url", "kyc_register",
   "admin_login",
   "admin_bookings", "admin_stats", "admin_customers", "admin_credit_events", "admin_links",
-  "admin_rentals", "admin_consoles", "admin_console_location", "admin_console_detail", "admin_maintenance", "admin_games", "admin_transactions",
+  "admin_rentals", "admin_consoles", "admin_console_location", "admin_console_detail", "admin_maintenance", "admin_transactions",
   "admin_incidents", "admin_kyc", "admin_kyc_url",
   "admin_booking_update", "admin_customer_update", "admin_link_approve", "admin_link_reject", "admin_link_resolve",
-  "admin_booking_confirm", "admin_rental_activate", "admin_rental_return", "admin_rental_settle_late_fee", "admin_rental_overdue",
+  "admin_booking_confirm", "admin_rental_activate", "admin_rental_return", "admin_rental_settle_late_fee",
   "admin_console_create", "admin_console_update", "admin_console_retire", "admin_maintenance_create", "admin_maintenance_update",
   "admin_console_accessories_set", "admin_console_media_upload_url", "admin_console_media_register", "admin_console_media_remove",
-  "admin_game_create", "admin_game_update", "admin_transaction_create", "admin_transaction_update",
+  "admin_transaction_create", "admin_transaction_update",
   "admin_refund", "admin_incident_create", "admin_incident_update", "admin_kyc_verify",
 ];
 
-test("full lifecycle covers all 58 actions", async () => {
+test("full lifecycle covers all 54 actions", async () => {
   const ctx = setup();
   resetJwksCache();
   const covered = new Set();
@@ -71,8 +71,10 @@ test("full lifecycle covers all 58 actions", async () => {
   const memberBooking = await post("create_booking", guestBookingBody({ phone: "0700000001", name: "Member One" }), { customer: t1 });
   const mine = await hit("my_bookings", { customer: t1 });
   assert.equal(mine.items.length, 1);
-  const paid = await hit("booking_payment_complete", { method: "POST", body: { ref: memberBooking.booking.ref, phone: "0700000001" } });
-  assert.equal(paid.booking.payment_status, "paid");
+  const claimed = await hit("booking_payment_complete", { method: "POST", body: { ref: memberBooking.booking.ref, phone: "0700000001" } });
+  assert.equal(claimed.booking.payment_status, "unpaid", "the customer tap never records a receipt");
+  assert.ok(claimed.booking.payment_claimed_at, "the tap records the M-Pesa claim");
+  assert.equal(ctx.supabase._tables.payments.filter((x) => x.booking_id === memberBooking.booking.id).length, 0);
 
   // --- verified guest linking: U2 approved, U3 rejected ---
   await seed(ctx, "profiles", { id: U2, full_name: "Member Two", phone: "0700000002", email: "two@test", tier: "standard" });
@@ -174,11 +176,6 @@ test("full lifecycle covers all 58 actions", async () => {
   const afterRemove = await hit("admin_console_detail", { ...A, params: { id: consoleId } });
   assert.ok(afterRemove.media.every((m) => m.id !== photo.item.id));
 
-  const game = await post("admin_game_create", { title: "FC 26", platform: "ps5", media_format: "disc" }, A);
-  const games = await hit("admin_games", A);
-  assert.ok(games.items.some((g) => g.id === game.item.id));
-  await post("admin_game_update", { id: game.item.id, genre: "Sports" }, A);
-
   // --- booking administration: confirm now assigns the console ---
   const bookings = await hit("admin_bookings", A);
   assert.ok(bookings.items.length >= 3);
@@ -213,6 +210,8 @@ test("full lifecycle covers all 58 actions", async () => {
   assert.equal(missingRef.status, 404);
 
   // --- rental lifecycle: handover = payment + timer, then overdue/return ---
+  const guestClaim = await post("booking_payment_complete", { ref: guest.booking.ref, phone: "0712345678" });
+  assert.equal(guestClaim.booking.payment_status, "unpaid", "the guest tap only claims the payment");
   const unpaidHandover = await call(ctx, "admin_rental_activate", {
     method: "POST", admin, body: { booking_id: guestBookingId, settle: false },
   });
@@ -227,6 +226,8 @@ test("full lifecycle covers all 58 actions", async () => {
   const rentalId = handover.rental.id;
   const paidRow = (await hit("admin_bookings", A)).items.find((b) => b.id === guestBookingId);
   assert.equal(paidRow.payment_status, "paid", "handover settles the remaining balance");
+  assert.equal(paidRow.payment_claimed_at, guestClaim.booking.payment_claimed_at, "the customer claim is preserved");
+  assert.equal(ctx.supabase._tables.payments.filter((p) => p.booking_id === guestBookingId).length, 1, "handover records the M-Pesa receipt after the claim");
   assert.equal(paidRow.status, "delivered");
   const duringRental = await hit("admin_consoles", A);
   assert.equal(duringRental.items.find((c) => c.id === consoleId).status, "rented");
@@ -235,7 +236,10 @@ test("full lifecycle covers all 58 actions", async () => {
   assert.equal(busyRetire.body.error, "console_in_use");
   const rentals = await hit("admin_rentals", A);
   assert.ok(rentals.items.some((r) => r.id === rentalId));
-  await post("admin_rental_overdue", { rental_id: rentalId }, A);
+  // The pg_cron sweep (0019) flips past-due rentals; emulate it here.
+  const openRental = ctx.supabase._tables.rentals.find((r) => r.id === rentalId);
+  openRental.expected_return_at = new Date(Date.now() - 90 * 60000).toISOString();
+  openRental.status = "overdue";
   const overdueStats = await hit("admin_stats", A);
   assert.equal(overdueStats.stats.rentals_overdue, 1, "bell counts overdue rentals");
   // Due 90 minutes ago => one complete hour late => TZS 2,000 (server-derived).
@@ -319,7 +323,7 @@ test("full lifecycle covers all 58 actions", async () => {
   covered.add("whatsapp_webhook");
 
   assert.deepEqual([...covered].sort(), [...ALL_ACTIONS].sort(), "every router action must be exercised");
-  assert.equal(covered.size, 58);
+  assert.equal(covered.size, 54);
 });
 
 test("create_booking rejects invalid input", async () => {
@@ -437,7 +441,6 @@ test("admin updates reject unknown ids and empty patches", async () => {
   const statusEdit = await call(ctx, "admin_console_update", { method: "POST", admin, body: { id: missing, status: "retired" } });
   assert.equal(statusEdit.status, 400);
   assert.equal(statusEdit.body.error, "status_is_derived");
-  assert.equal((await call(ctx, "admin_game_update", { method: "POST", admin, body: { id: missing, status: "retired" } })).status, 404);
   assert.equal((await call(ctx, "admin_maintenance_update", { method: "POST", admin, body: { id: missing, status: "resolved" } })).status, 404);
   assert.equal((await call(ctx, "admin_incident_update", { method: "POST", admin, body: { id: missing, status: "waived" } })).status, 404);
   assert.equal((await call(ctx, "admin_transaction_update", { method: "POST", admin, body: { id: missing } })).status, 404);

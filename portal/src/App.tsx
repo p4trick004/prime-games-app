@@ -19,7 +19,6 @@ import { AdminDashboard } from "./pages/admin/AdminDashboard";
 import { AdminBookings } from "./pages/admin/AdminBookings";
 import { AdminCustomers } from "./pages/admin/AdminCustomers";
 import { AdminInventory } from "./pages/admin/AdminInventory";
-import { AdminGames } from "./pages/admin/AdminGames";
 import { AdminPayments } from "./pages/admin/AdminPayments";
 import { AdminSecurity } from "./pages/admin/AdminSecurity";
 
@@ -51,7 +50,6 @@ function AdminArea() {
           <Route path="bookings" element={<AdminBookings />} />
           <Route path="customers" element={<AdminCustomers />} />
           <Route path="inventory" element={<AdminInventory />} />
-          <Route path="games" element={<AdminGames />} />
           <Route path="payments" element={<AdminPayments />} />
           <Route path="security" element={<AdminSecurity />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />

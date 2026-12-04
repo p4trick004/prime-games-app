@@ -75,8 +75,8 @@ const I18N = {
     "pay.mpesaTitle": "Pay now with M-Pesa",
     "pay.instruction": "Open M-Pesa → Lipa kwa M-Pesa and pay the total into this merchant till, then tap Payment complete.",
     "pay.merchantLabel": "Merchant number", "pay.merchantName": "Registered name",
-    "pay.complete": "I've completed payment", "pay.processing": "Recording payment…",
-    "pay.done": "Payment recorded — we'll match it and confirm your booking within 30 minutes.",
+    "pay.complete": "I've completed payment", "pay.processing": "Noting payment…",
+    "pay.done": "Payment noted — we'll confirm it when we hand over your console.",
     "pay.err": "We couldn't record your payment. Try again, or message us on WhatsApp and we'll match it.",
     "book.submit": "Confirm booking request",
     "book.sending": "Sending your booking…",
@@ -201,8 +201,8 @@ const I18N = {
     "pay.mpesaTitle": "Lipa sasa kwa M-Pesa",
     "pay.instruction": "Fungua M-Pesa → Lipa kwa M-Pesa, lipa jumla kwenye namba hii ya biashara, kisha gusa Nimekamilisha malipo.",
     "pay.merchantLabel": "Namba ya biashara", "pay.merchantName": "Jina lililosajiliwa",
-    "pay.complete": "Nimekamilisha malipo", "pay.processing": "Tunarekodi malipo…",
-    "pay.done": "Malipo yamepokelewa — tutayaunganisha na kuthibitisha oda yako ndani ya dakika 30.",
+    "pay.complete": "Nimekamilisha malipo", "pay.processing": "Tunabainisha malipo…",
+    "pay.done": "Malipo yamebainishwa — tutayathibitisha tunapokabidhi konsoli.",
     "pay.err": "Hatukuweza kurekodi malipo yako. Jaribu tena au tutumie ujumbe kwa WhatsApp tukusaidie.",
     "book.submit": "Thibitisha ombi la oda",
     "book.sending": "Tunatuma oda yako…",
@@ -445,10 +445,10 @@ function renderConfirmation(b) {
   $("#sumPay").hidden = !showPay;
   if (showPay) {
     const btn = $("#payCompleteBtn");
-    btn.hidden = Boolean(b.paid);
+    btn.hidden = Boolean(b.claimed);
     btn.disabled = false;
     btn.textContent = t("pay.complete");
-    $("#payDone").hidden = !b.paid;
+    $("#payDone").hidden = !b.claimed;
     $("#payErr").hidden = true;
   }
   $("#whatsappLink").href = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(t("dyn.waText")(text))}`;
@@ -684,7 +684,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("#payCompleteBtn").addEventListener("click", async () => {
-    if (!lastBooking || !lastBooking.sent || lastBooking.paid) return;
+    if (!lastBooking || !lastBooking.sent || lastBooking.claimed) return;
     const btn = $("#payCompleteBtn");
     btn.disabled = true;
     btn.textContent = t("pay.processing");
@@ -699,7 +699,7 @@ document.addEventListener("DOMContentLoaded", () => {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data || data.ok !== true) throw new Error("failed");
-      lastBooking = { ...lastBooking, paid: true };
+      lastBooking = { ...lastBooking, claimed: true };
       renderConfirmation(lastBooking);
     } catch {
       btn.disabled = false;

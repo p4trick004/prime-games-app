@@ -157,7 +157,12 @@ function ActivateModal({ booking, onClose, onDone }: { booking: Booking; onClose
         <dt>Payment method</dt>
         <dd>{booking.payment_method === "cod" ? "Cash on delivery" : "M-Pesa (pay now)"}</dd>
         <dt>Payment status</dt>
-        <dd><Badge tone={PAYMENT_STATUS_TONE[booking.payment_status]}>{titleCase(booking.payment_status)}</Badge></dd>
+        <dd>
+          <Badge tone={PAYMENT_STATUS_TONE[booking.payment_status]}>{titleCase(booking.payment_status)}</Badge>
+          {booking.payment_status !== "paid" && booking.payment_claimed_at ? (
+            <div className="hint" style={{ marginTop: 3 }}>Customer says they paid via M-Pesa at {fmtStamp(booking.payment_claimed_at)} — match it before ticking below.</div>
+          ) : null}
+        </dd>
       </dl>
       {!paid ? (
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start", margin: "12px 0" }}>
@@ -385,17 +390,6 @@ export function AdminBookings() {
     finally { setBusy(null); }
   }
 
-  async function markOverdue(r: Rental) {
-    if (busy) return;
-    setBusy(r.id);
-    try {
-      await adminApi("admin_rental_overdue", { method: "POST", body: { rental_id: r.id } });
-      toast(`${r.booking_ref ?? "Rental"} marked overdue.`);
-      reload();
-    } catch (e) { toast(e instanceof Error ? e.message : "Update failed.", "err"); }
-    finally { setBusy(null); }
-  }
-
   if (bookings.loading && offset === 0 && !isRentals) return <div className="spinner" />;
   if (bookings.error && !isRentals) return <p className="form-error">{bookings.error}</p>;
 
@@ -446,7 +440,12 @@ export function AdminBookings() {
                       <td>
                         {b.status === "cancelled"
                           ? <span className="hint">—</span>
-                          : <Badge tone={PAYMENT_STATUS_TONE[b.payment_status]}>{titleCase(b.payment_status)}</Badge>}
+                          : <>
+                              <Badge tone={PAYMENT_STATUS_TONE[b.payment_status]}>{titleCase(b.payment_status)}</Badge>
+                              {b.payment_status !== "paid" && b.payment_claimed_at ? (
+                                <div className="hint" style={{ fontSize: ".72rem", marginTop: 3 }}>claims paid · {fmtStamp(b.payment_claimed_at)}</div>
+                              ) : null}
+                            </>}
                       </td>
                       <td><Badge tone={BOOKING_STATUS_TONE[b.status]}>{titleCase(b.status)}</Badge></td>
                       <td>
@@ -526,7 +525,6 @@ export function AdminBookings() {
                         <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                           {r.status === "active" || r.status === "overdue" ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setReturnFor(r)}>End rental</button> : null}
                           {(r.late_fee_due ?? 0) > 0 ? <button className="btn btn-gold btn-sm" disabled={!!busy} onClick={() => setSettleFor(r)}>Settle late fee</button> : null}
-                          {r.status === "active" ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => markOverdue(r)}>Mark overdue</button> : null}
                         </span>
                       </td>
                     </tr>

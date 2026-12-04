@@ -6,7 +6,7 @@ import {
   json, preflight, readJsonBody, str, normalizePhone, eatToday, weekdayOf, corsOriginHeaders, rpcFailure,
   RATES, ZONE_FEES, ID_TYPES, PAYMENT_METHODS, STATUSES, PAYMENT_STATUSES,
   CONSOLE_STATUSES, CONSOLE_CONDITIONS, MAINT_STATUSES, MAINT_PRIORITIES,
-  GAME_STATUSES, GAME_PLATFORMS, GAME_FORMATS, TXN_METHODS, TXN_KINDS, TXN_STATUSES,
+  TXN_METHODS, TXN_KINDS, TXN_STATUSES,
   INCIDENT_KINDS, INCIDENT_SEVERITIES, INCIDENT_STATUSES,
   CUSTOMER_TIERS, CUSTOMER_STATUSES, RENTAL_STATUSES, KYC_DOC_STATUSES,
   UUID_RE, DATE_RE, TIME_RE, ID_NUMBER_RE,
@@ -24,7 +24,7 @@ import {
   registerCustomer, requestGuestLink, approveLink, rejectLink, findGuestByPhone,
 } from "./lib/customers.mjs";
 import { appendPayment, aggregateOutstanding, revenueStats } from "./lib/ledger.mjs";
-import { assignRental, activateRental, returnRental, markOverdue, settleLateFee, mapRentals } from "./lib/rentals.mjs";
+import { assignRental, activateRental, returnRental, settleLateFee, mapRentals } from "./lib/rentals.mjs";
 import { startPhoneVerification, verifyPhoneOtp, identityGroup, resolveConflict } from "./lib/identity.mjs";
 import { whatsappWebhookChallenge } from "./lib/whatsapp.mjs";
 import {
@@ -130,7 +130,6 @@ async function handleCreateBooking(request, supabase, env) {
       notes,
     }).select("id,ref,rental_amount,discount,delivery_fee,total,status,payment_status").single();
     if (!error && data) {
-      await attachBookingGames(supabase, data.id, body.game_ids);
       const message = buildEmergencyContactMessage({
         customerName: customer.full_name || name,
         ref: data.ref,
@@ -183,14 +182,24 @@ async function handleBookingPaymentComplete(request, supabase) {
   if (booking.payment_status === "paid") {
     return json({ ok: true, already_paid: true, booking: { ref, payment_status: "paid" }, pay_to: { mpesa_number: M_PESA_MERCHANT.number, name: M_PESA_MERCHANT.name } });
   }
-  // settle_booking appends the receipt to the append-only ledger (idempotent:
-  // it only records the unpaid remainder and flips payment_status).
-  const { error: settleErr } = await supabase.rpc("settle_booking", {
-    p_booking_id: booking.id,
-    p_actor: "customer",
+  // The tap only claims the M-Pesa payment; the receipt is recorded by the
+  // admin at handover through settle_booking. Claiming is idempotent.
+  if (!booking.payment_claimed_at) {
+    const { data: claimed, error: claimErr } = await supabase
+      .from("bookings")
+      .update({ payment_claimed_at: new Date().toISOString() })
+      .eq("id", booking.id)
+      .select("payment_claimed_at")
+      .maybeSingle();
+    if (claimErr || !claimed) return failed();
+    booking.payment_claimed_at = claimed.payment_claimed_at;
+  }
+  return json({
+    ok: true,
+    already_claimed: Boolean(booking.payment_claimed_at),
+    booking: { ref, payment_status: "unpaid", payment_claimed_at: booking.payment_claimed_at },
+    pay_to: { mpesa_number: M_PESA_MERCHANT.number, name: M_PESA_MERCHANT.name },
   });
-  if (settleErr) return failed();
-  return json({ ok: true, booking: { ref, payment_status: "paid" }, pay_to: { mpesa_number: M_PESA_MERCHANT.number, name: M_PESA_MERCHANT.name } });
 }
 
 // Public guest tracking: booking ref + the phone used to book. Returns only the
@@ -238,14 +247,6 @@ async function handleTrackBooking(request, supabase) {
       console_name: consoleRow?.name ?? null,
     } : null,
   });
-}
-
-async function attachBookingGames(supabase, bookingId, gameIds) {
-  if (!Array.isArray(gameIds) || gameIds.length === 0) return;
-  const ids = [...new Set(gameIds.filter((g) => typeof g === "string" && UUID_RE.test(g)))].slice(0, 5);
-  for (const gameId of ids) {
-    await supabase.from("booking_games").insert({ booking_id: bookingId, game_id: gameId });
-  }
 }
 
 async function handleMyBookings(request, supabase) {
@@ -638,7 +639,7 @@ async function handleAdminStats(request, supabase) {
     const [
       pending, confirmed, delivered, totalBookings, unpaid,
       fleet, rentalsOverdue,
-      maintOpen, maintProgress, gamesTotal, gamesAvailable, incidentsOpen,
+      maintOpen, maintProgress, incidentsOpen,
       outstandingMap, revenue, riskRows, refunds,
     ] = await Promise.all([
       countOf("bookings", [["status", "pending"]]),
@@ -650,8 +651,6 @@ async function handleAdminStats(request, supabase) {
       countOf("rentals", [["status", "overdue"]]),
       countOf("maintenance", [["status", "open"]]),
       countOf("maintenance", [["status", "in_progress"]]),
-      countOf("games", []),
-      countOf("games", [["status", "available"]]),
       countOf("incidents", [["status", "open"]]),
       aggregateOutstanding(supabase),
       revenueStats(supabase),
@@ -681,7 +680,6 @@ async function handleAdminStats(request, supabase) {
         consoles_rented: fleet.rented, consoles_maintenance: fleet.maintenance, consoles_retired: fleet.retired,
         rentals_overdue: rentalsOverdue,
         maintenance_open: maintOpen + maintProgress,
-        games_total: gamesTotal, games_available: gamesAvailable,
         incidents_open: incidentsOpen,
         risk,
         refund_due: refunds.items,
@@ -916,17 +914,6 @@ async function handleAdminRentalSettleLateFee(request, supabase) {
   }
 }
 
-async function handleAdminRentalOverdue(request, supabase) {
-  const body = await readJsonBody(request);
-  if (!body || !UUID_RE.test(String(body.rental_id))) return bad();
-  try {
-    const res = await markOverdue(supabase, body.rental_id);
-    return res.error ? json({ error: res.error }, res.status) : json(res);
-  } catch {
-    return failed();
-  }
-}
-
 // ============================ ADMIN: entity specs ============================
 
 // Status is not editable: it is derived from rentals + open maintenance tickets
@@ -951,14 +938,6 @@ const MAINT_SPEC = {
   notes: { type: "str", min: 1, max: 1000 },
   opened_at: { type: "iso" },
   resolved_at: { type: "iso" },
-};
-const GAME_SPEC = {
-  title: { type: "str", min: 1, max: 120 },
-  platform: { type: "enum", allowed: GAME_PLATFORMS },
-  genre: { type: "str", min: 1, max: 60 },
-  media_format: { type: "enum", allowed: GAME_FORMATS },
-  cover_url: { type: "str", min: 1, max: 500 },
-  status: { type: "enum", allowed: GAME_STATUSES },
 };
 const INCIDENT_SPEC = {
   kind: { type: "enum", allowed: INCIDENT_KINDS },
@@ -1286,44 +1265,6 @@ async function handleAdminMaintenanceUpdate(request, supabase) {
   return json({ ok: true, item });
 }
 
-// ---- Games ----
-async function handleAdminGames(request, supabase) {
-  const p = new URL(request.url).searchParams;
-  const r = await listRows(supabase, "games", { order: "title", orderAsc: true, filters: { platform: p.get("platform"), status: p.get("status") }, guards: { platform: GAME_PLATFORMS, status: GAME_STATUSES } });
-  if (r.badInput) return bad();
-  if (r.failed) return failed();
-  return json({ ok: true, items: r.data });
-}
-async function handleAdminGameCreate(request, supabase) {
-  const body = await readJsonBody(request);
-  if (!body) return bad();
-  const parsed = collectFields(body, GAME_SPEC);
-  if (parsed.error) return bad();
-  const f = parsed.fields;
-  if (!hasRequired(f, ["title", "platform"])) return bad();
-  if (f.cover_url && !/^https?:\/\/[^\s]+$/i.test(f.cover_url)) return bad();
-  const row = {
-    id: crypto.randomUUID(), title: f.title, platform: f.platform, genre: f.genre ?? null,
-    media_format: f.media_format ?? null, cover_url: f.cover_url ?? null, status: f.status ?? "available",
-  };
-  const { data, error } = await supabase.from("games").insert(row).select("*").single();
-  if (error) return failed();
-  return json({ ok: true, item: data });
-}
-async function handleAdminGameUpdate(request, supabase) {
-  const body = await readJsonBody(request);
-  if (!body || typeof body.id !== "string" || !UUID_RE.test(body.id)) return bad();
-  const parsed = collectFields(body, GAME_SPEC);
-  if (parsed.error) return bad();
-  const fields = parsed.fields;
-  if (fields.cover_url && !/^https?:\/\/[^\s]+$/i.test(fields.cover_url)) return bad();
-  if (Object.keys(fields).length === 0) return bad();
-  const { data, error } = await supabase.from("games").update(fields).eq("id", body.id).select("*").maybeSingle();
-  if (error) return failed();
-  if (!data) return json({ error: "not_found" }, 404);
-  return json({ ok: true, item: data });
-}
-
 // ---- Transactions (append-only payments ledger) ----
 async function handleAdminTransactions(request, supabase) {
   const p = new URL(request.url).searchParams;
@@ -1581,7 +1522,6 @@ const ADMIN_GET = {
   admin_console_detail: handleAdminConsoleDetail,
   admin_console_location: handleAdminConsoleLocation,
   admin_maintenance: handleAdminMaintenance,
-  admin_games: handleAdminGames,
   admin_transactions: handleAdminTransactions,
   admin_incidents: handleAdminIncidents,
   admin_kyc: handleAdminKyc,
@@ -1598,7 +1538,6 @@ const ADMIN_POST = {
   admin_rental_activate: handleAdminRentalActivate,
   admin_rental_return: handleAdminRentalReturn,
   admin_rental_settle_late_fee: handleAdminRentalSettleLateFee,
-  admin_rental_overdue: handleAdminRentalOverdue,
   admin_console_create: handleAdminConsoleCreate,
   admin_console_update: handleAdminConsoleUpdate,
   admin_console_retire: handleAdminConsoleRetire,
@@ -1608,8 +1547,6 @@ const ADMIN_POST = {
   admin_console_media_remove: handleAdminConsoleMediaRemove,
   admin_maintenance_create: handleAdminMaintenanceCreate,
   admin_maintenance_update: handleAdminMaintenanceUpdate,
-  admin_game_create: handleAdminGameCreate,
-  admin_game_update: handleAdminGameUpdate,
   admin_transaction_create: handleAdminTransactionCreate,
   admin_transaction_update: handleAdminTransactionUpdate,
   admin_refund: handleAdminRefund,

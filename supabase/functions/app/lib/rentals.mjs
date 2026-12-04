@@ -167,12 +167,3 @@ export async function settleLateFee(supabase, input) {
   return { ok: true, rental: view, item: res.row, paid: due };
 }
 
-export async function markOverdue(supabase, rentalId) {  const { data: rental, error } = await supabase.from("rentals").select("*").eq("id", rentalId).maybeSingle();
-  if (error) throw new Error("database_request_failed");
-  if (!rental) return { error: "rental_not_found", status: 404 };
-  if (rental.status !== "active") return { error: "rental_not_active", status: 409 };
-  const { data, error: upErr } = await supabase.from("rentals").update({ status: "overdue" }).eq("id", rentalId).select("*").maybeSingle();
-  if (upErr || !data) return { error: "database_request_failed", status: 503 };
-  const [view] = await mapRentals(supabase, [data]);
-  return { ok: true, rental: view };
-}

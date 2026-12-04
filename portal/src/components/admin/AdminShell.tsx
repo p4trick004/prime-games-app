@@ -4,7 +4,7 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { ADMIN_NAV, MOBILE_TABS } from "../../lib/adminNav";
 import { adminApi } from "../../lib/adminApi";
 import { useAdminAuth } from "../../lib/adminAuth";
-import type { AdminStats, Booking, ConsoleUnit, Game } from "../../lib/adminTypes";
+import type { AdminStats, Booking, ConsoleUnit } from "../../lib/adminTypes";
 import { BrandLogo, Ic } from "../ui";
 import { NotificationBell, type Notice } from "../NotificationBell";
 import { ALERT_EVENT } from "./AdminUi";
@@ -14,7 +14,7 @@ function GlobalSearch() {
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
-  const [cache, setCache] = useState<{ bookings: Booking[]; consoles: ConsoleUnit[]; games: Game[] } | null>(null);
+  const [cache, setCache] = useState<{ bookings: Booking[]; consoles: ConsoleUnit[] } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -31,9 +31,8 @@ function GlobalSearch() {
     Promise.all([
       adminApi<{ items: Booking[] }>("admin_bookings"),
       adminApi<{ items: ConsoleUnit[] }>("admin_consoles"),
-      adminApi<{ items: Game[] }>("admin_games"),
     ])
-      .then(([b, c, g]) => { if (alive) setCache({ bookings: b.items, consoles: c.items, games: g.items }); })
+      .then(([b, c]) => { if (alive) setCache({ bookings: b.items, consoles: c.items }); })
       .catch(() => { /* search is best-effort */ });
     return () => { alive = false; };
   }, [q, cache]);
@@ -47,8 +46,7 @@ function GlobalSearch() {
     const consoles = cache.consoles
       .filter((c) => c.unit_code.toLowerCase().includes(term) || c.model.toLowerCase().includes(term) || (c.serial_number ?? "").toLowerCase().includes(term))
       .slice(0, 5);
-    const games = cache.games.filter((g) => g.title.toLowerCase().includes(term)).slice(0, 5);
-    return { bookings, consoles, games, total: bookings.length + consoles.length + games.length };
+    return { bookings, consoles, total: bookings.length + consoles.length };
   }, [cache, term]);
 
   const go = (path: string) => { setOpen(false); setQ(""); navigate(path); };
@@ -59,7 +57,7 @@ function GlobalSearch() {
       <input
         type="search"
         value={q}
-        placeholder="Search fleet, games, bookings…"
+        placeholder="Search fleet, bookings…"
         aria-label="Global search"
         onChange={(e) => { setQ(e.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
@@ -73,16 +71,6 @@ function GlobalSearch() {
               {results.consoles.map((c) => (
                 <div key={c.id} className="r-item" onClick={() => go("/admin/inventory")}>
                   <Ic name="box" size={16} /> <span><strong>{c.unit_code}</strong><span>{c.model} · {c.status}</span></span>
-                </div>
-              ))}
-            </>
-          ) : null}
-          {results.games.length ? (
-            <>
-              <div className="r-group">Games</div>
-              {results.games.map((g) => (
-                <div key={g.id} className="r-item" onClick={() => go("/admin/games")}>
-                  <Ic name="gamepad" size={16} /> <span><strong>{g.title}</strong><span>{g.platform.toUpperCase()}</span></span>
                 </div>
               ))}
             </>
