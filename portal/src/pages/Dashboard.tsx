@@ -11,7 +11,8 @@ import { fmtStamp } from "../lib/adminLabels";
 import { WHATSAPP_NUMBER } from "../config";
 import { StatCard, Badge, Countdown, Timer, Spinner, Empty, Ic } from "../components/ui";
 import { BookingDialog } from "../components/BookingDialog";
-import { NotificationBell, type Notice } from "../components/NotificationBell";
+import { NotificationBell } from "../components/NotificationBell";
+import { buildNotices } from "../lib/notices";
 
 const BOOKING_TONE = {
   pending: "gold", confirmed: "cyan", delivered: "green", completed: "gray", cancelled: "red",
@@ -94,45 +95,7 @@ export function Dashboard() {
   const soonest = activeRentals.find((r) => r.expected_return_at) ?? null;
   const soonestReturnAt = soonest?.expected_return_at ?? null;
 
-  const notices: Notice[] = [];
-  for (const r of activeRentals.slice(0, 2)) {
-    const overdue = r.status === "overdue"
-      || (r.expected_return_at ? new Date(r.expected_return_at).getTime() <= now : false);
-    notices.push({
-      id: `rental-${r.id}`,
-      title: `${r.unit_code ?? r.booking_ref ?? "PS5"} ${overdue ? "return overdue" : "is with you"}`,
-      sub: r.expected_return_at ? `Due ${fmtStamp(r.expected_return_at)}` : undefined,
-      tone: overdue ? "red" : "cyan",
-    });
-  }
-  if (debt > 0) {
-    notices.push({ id: "balance", title: `Outstanding balance ${fmtTZS(debt)}`, sub: "Settle with M-Pesa or at return", tone: "gold" });
-  }
-  if (lateFeeDue > 0) {
-    notices.push({
-      id: "late-fee",
-      title: `Late fee due ${fmtTZS(lateFeeDue)}`,
-      sub: `Across ${lateFeeRentals.length} returned rental${lateFeeRentals.length === 1 ? "" : "s"}`,
-      tone: "gold",
-    });
-  }
-  if (next) {
-    notices.push({
-      id: `next-${next.id}`,
-      title: `Next: ${pkgName(next.package_key)} · ${fmtDateShort(next.start_date)}`,
-      sub: `Starts ${fmtTime(next.start_time)} · ${next.ref}`,
-      tone: "green",
-    });
-  }
-  if (linkPending) {
-    notices.push({ id: "link", title: "Account link pending verification", sub: "Eligible history appears after verification", tone: "gold", to: "/settings" });
-  }
-  if (customer && !phoneVerified) {
-    notices.push({ id: "verify-phone", title: "Verify your phone on WhatsApp", sub: "Attach previous guest bookings to this account", tone: "gold", to: "/settings" });
-  }
-  if (!premium) {
-    notices.push({ id: "upgrade", title: "Upgrade to Premium", sub: "Priority delivery and higher credit limits", tone: "gold", to: "/settings" });
-  }
+  const notices = buildNotices({ bookings, rentals, outstanding, customer, profile, linkPending, phoneVerified, now });
 
   return (
     <>

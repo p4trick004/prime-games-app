@@ -51,8 +51,8 @@ export const PACKAGE_META: Record<PackageKey, { name: string; per: string; blurb
   starter: {
     name: "Starter Package",
     per: "/ day",
-    blurb: "Flexible day rentals, up to four days at a time.",
-    features: ["1 PS5 console + 2 DualSense controllers", "Five pre-installed games", "3 days: TSh 5,000 off · 4 days: TSh 7,000 off"],
+    blurb: "Flexible day rentals, up to five days at a time.",
+    features: ["1 PS5 console + 2 DualSense controllers", "Five pre-installed games", "3 days: TSh 5,000 off · 4+ days: TSh 7,000 off"],
   },
   weekend: {
     name: "Weekend Package",

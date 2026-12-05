@@ -15,7 +15,7 @@ import { Badge, GamepadMark, Ic } from "./ui";
 
 const PHONE_RE = /^(\+?255|0)[67]\d{8}$/;
 const cleanPhone = (v: string) => v.replace(/[\s\-()]/g, "");
-const DAY_CHIPS = [1, 2, 3, 4];
+const DAY_CHIPS = [1, 2, 3, 4, 5];
 
 function PlanStep({ pkg, setPkg }: { pkg: PackageKey | null; setPkg: (p: PackageKey) => void }) {
   return (
@@ -467,12 +467,12 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                             <div className="bd-chips">
                               {DAY_CHIPS.map((d) => (
                                 <button key={d} type="button" className={`btn btn-sm ${days === d ? "btn-primary" : "btn-ghost"}`} onClick={() => setDays(d)}>
-                                  {d} {d === 1 ? "day" : "days"}{d >= 3 ? ` · −${fmtTZS(d === 4 ? 7000 : 5000)}` : ""}
+                                  {d} {d === 1 ? "day" : "days"}{d >= 3 ? ` · −${fmtTZS(d >= 4 ? 7000 : 5000)}` : ""}
                                 </button>
                               ))}
                             </div>
                           </div>
-                          <p className="bd-hint">Maximum 4 days per rental · 3 days −TSh 5,000 · 4 days −TSh 7,000</p>
+                          <p className="bd-hint">Maximum 5 days per rental · 3 days −TSh 5,000 · 4+ days −TSh 7,000</p>
                         </>
                       )}
                       <div className="field-row">
@@ -587,7 +587,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                       </dl>
                       <ul className="bd-terms">
                         <li>No deposit — we verify your ID instead.</li>
-                        <li>Maximum 4 days per rental; book again for a longer stay.</li>
+                        <li>Maximum 5 days per rental; book again for a longer stay.</li>
                         <li>Weekends run Friday to Sunday; nights run 9:00 PM to 9:00 AM.</li>
                         <li>Late returns are charged an extra day at the daily rate.</li>
                         <li>Damage beyond normal wear is charged at repair/replacement cost.</li>

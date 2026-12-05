@@ -33,11 +33,11 @@ const monday = upcoming(1);
 
 const book = (ctx, over = {}, opts = {}) => call(ctx, "create_booking", { method: "POST", body: guestBookingBody({ start_date: today, ...over }), ...opts });
 
-test("rentals are capped at four days", async () => {
+test("rentals are capped at five days", async () => {
   const ctx = setup();
-  assert.equal((await book(ctx, { days: 5 })).status, 400);
+  assert.equal((await book(ctx, { days: 6 })).status, 400);
   assert.equal((await book(ctx, { days: 0 })).status, 400);
-  assert.equal((await book(ctx, { days: 4 })).status, 200);
+  assert.equal((await book(ctx, { days: 5 })).status, 200);
 });
 
 test("weekend bookings must start on a Friday", async () => {

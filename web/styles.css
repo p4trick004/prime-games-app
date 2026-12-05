@@ -177,14 +177,14 @@ h1, h2, h3, h4 { font-family: var(--font-display); line-height: 1.2; margin: 0 0
 .radio-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .radio-card { cursor: pointer; }
 .radio-card input { position: absolute; opacity: 0; }
-.radio-card span {
+.radio-card > span {
   display: flex; flex-direction: column; gap: 2px; padding: 12px 14px;
   background: var(--surface-2); border: 1.5px solid var(--line); border-radius: 10px;
   font-size: .95rem; transition: border-color .15s, background .15s, transform .15s, box-shadow .15s;
 }
-.radio-card span strong { font-family: var(--font-display); }
-.radio-card span em { font-style: normal; color: var(--text-dim); font-size: .85rem; }
-.radio-card:hover span { border-color: var(--blue); transform: translateY(-2px); box-shadow: 0 8px 22px rgba(46, 155, 255, .12); }
+.radio-card > span strong { font-family: var(--font-display); }
+.radio-card > span em { font-style: normal; color: var(--text-dim); font-size: .85rem; }
+.radio-card:hover > span { border-color: var(--blue); transform: translateY(-2px); box-shadow: 0 8px 22px rgba(46, 155, 255, .12); }
 .radio-card input:checked + span { border-color: var(--blue); background: rgba(46, 155, 255, .08); }
 .radio-card input:focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px; }
 .radio-cards.two { grid-template-columns: repeat(2, 1fr); }
@@ -213,6 +213,12 @@ h1, h2, h3, h4 { font-family: var(--font-display); line-height: 1.2; margin: 0 0
   border: 1.5px solid var(--line); border-radius: 10px;
 }
 .field input:focus, .field select:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(46, 155, 255, .18); }
+/* Native date/time picker glyphs render near-black; invert them so the calendar
+   and clock stay visible on the dark form fields. */
+.field input[type="date"]::-webkit-calendar-picker-indicator,
+.field input[type="time"]::-webkit-calendar-picker-indicator {
+  filter: invert(1); opacity: .9; cursor: pointer;
+}
 .field input:invalid:not(:placeholder-shown) { border-color: #e5534b; }
 .field-error { display: block; color: #ff8a80; font-size: .84rem; margin-top: 6px; }
 .form-note { color: var(--text-dim); font-size: .88rem; text-align: center; margin: 14px 0 0; }

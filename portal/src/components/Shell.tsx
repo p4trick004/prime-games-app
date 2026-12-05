@@ -1,15 +1,38 @@
+import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import type { MouseEvent, ReactNode } from "react";
 import { useAuth } from "../lib/auth";
+import { useNotices } from "../lib/notices";
 import { BrandLogo, Ic } from "./ui";
+import { NotificationBell } from "./NotificationBell";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: "grid", end: true },
   { to: "/settings", label: "Settings", icon: "settings", end: false },
 ] as const;
 
+const MOBILE_QUERY = "(max-width: 860px)";
+
+function useIsMobile() {
+  const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE_QUERY).matches);
+  useEffect(() => {
+    const q = window.matchMedia(MOBILE_QUERY);
+    const onChange = () => setMobile(q.matches);
+    q.addEventListener("change", onChange);
+    return () => q.removeEventListener("change", onChange);
+  }, []);
+  return mobile;
+}
+
+// Mounted only on phone layouts; the in-page dashboard bell covers desktop.
+function TopbarBell() {
+  const notices = useNotices();
+  return <NotificationBell items={notices} />;
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const { profile, signOut } = useAuth();
+  const isMobile = useIsMobile();
   const initials = (profile?.full_name ?? "PG").split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
   const premium = profile?.tier === "premium";
 
@@ -49,7 +72,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <header className="topbar">
         <span className="brand"><BrandLogo h={12} /><strong>PRIME</strong></span>
-        {premium ? <span className="badge gold">GOLD</span> : null}
+        {isMobile ? <TopbarBell /> : null}
       </header>
 
       <main className="main">{children}</main>

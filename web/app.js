@@ -31,7 +31,7 @@ const I18N = {
     "hero.stat1": "Delivery anywhere in Dar es Salaam", "hero.stat2": "Security deposit — ID check only", "hero.stat3": "Night package, per night",
     "packages.pill": "Rental plans",
     "packages.title": "Rental packages",
-    "packages.sub": "Every package includes 1 PS5 console and 2 DualSense controllers, with five pre-installed games, set up at your door. You can rent for up to four days at a time.",
+    "packages.sub": "Every package includes 1 PS5 console and 2 DualSense controllers, with five pre-installed games, set up at your door. You can rent for up to five days at a time.",
     "pkg.perDay": "/ day", "pkg.perDayShort": "/day", "pkg.perWeekend": "/ weekend", "pkg.perWeekendShort": "/weekend",
     "pkg.perNight": "/ night", "pkg.perNightShort": "/night", "pkg.popular": "Best value", "pkg.select": "Rent this",
     "pkg1.name": "Starter Package", "pkg1.desc": "Flexible day rentals with multi-day discounts.", "pkg1.f1": "1 PS5 console", "pkg1.f2": "2 DualSense controllers",
@@ -44,9 +44,9 @@ const I18N = {
     "book.sub": "Pick your package, schedule and area — we confirm availability within 30 minutes.",
     "book.step1": "1 · Choose package", "book.step2": "2 · Duration & schedule", "book.step3": "3 · Delivery location",
     "book.step4": "4 · Your details", "book.step5": "5 · ID check & emergency contact", "book.step6": "6 · Payment method",
-    "book.d1": "1 day", "book.d2": "2 days", "book.d3": "3 days", "book.d4": "4 days",
+    "book.d1": "1 day", "book.d2": "2 days", "book.d3": "3 days", "book.d4": "4 days", "book.d5": "5 days",
     "book.customDays": "Number of days", "book.customNights": "Number of nights",
-    "book.maxNote": "A rental lasts at most four days — book again for a longer stay.",
+    "book.maxNote": "A rental lasts at most five days — book again for a longer stay.",
     "book.weekendNote": "The Weekend Package starts on a Friday and returns on Sunday at a fixed TZS 50,000, with free delivery and pickup.",
     "book.nightNote": "Each night runs from 9:00 PM to 9:00 AM the next morning, at TZS 15,000 per night.",
     "book.date": "Booking date", "book.time": "Delivery time",
@@ -157,7 +157,7 @@ const I18N = {
     "hero.stat1": "Usafirishaji popote Dar es Salaam", "hero.stat2": "Amana ya ulinzi — kitambulisho pekee", "hero.stat3": "Kifurushi cha Usiku, kwa usiku",
     "packages.pill": "Vifurushi vya kodisha",
     "packages.title": "Vifurushi vya kukodisha",
-    "packages.sub": "Kila kifurushi kinajumuisha konsoli 1 ya PS5 na vidhibiti 2 vya DualSense, vikiwa na michezo mitano iliyowekwa tayari, mlango wako. Unaweza kukodisha hadi siku nne kwa mara moja.",
+    "packages.sub": "Kila kifurushi kinajumuisha konsoli 1 ya PS5 na vidhibiti 2 vya DualSense, vikiwa na michezo mitano iliyowekwa tayari, mlango wako. Unaweza kukodisha hadi siku tano kwa mara moja.",
     "pkg.perDay": "/ siku", "pkg.perDayShort": "/siku", "pkg.perWeekend": "/ wikendi", "pkg.perWeekendShort": "/wikendi",
     "pkg.perNight": "/ usiku", "pkg.perNightShort": "/usiku", "pkg.popular": "Thamani bora", "pkg.select": "Kodisha hiki",
     "pkg1.name": "Kifurushi cha Kuanzia", "pkg1.desc": "Kodisha kwa siku na mapunguzo ya siku nyingi.", "pkg1.f1": "Konsoli 1 ya PS5", "pkg1.f2": "Vidhibiti 2 vya DualSense",
@@ -170,9 +170,9 @@ const I18N = {
     "book.sub": "Chagua kifurushi, ratiba na eneo — tunathibitisha upatikanaji ndani ya dakika 30.",
     "book.step1": "1 · Chagua kifurushi", "book.step2": "2 · Muda na ratiba", "book.step3": "3 · Eneo la usafirishaji",
     "book.step4": "4 · Taarifa zako", "book.step5": "5 · Kitambulisho na mwasiliani wa dharura", "book.step6": "6 · Njia ya malipo",
-    "book.d1": "Siku 1", "book.d2": "Siku 2", "book.d3": "Siku 3", "book.d4": "Siku 4",
+    "book.d1": "Siku 1", "book.d2": "Siku 2", "book.d3": "Siku 3", "book.d4": "Siku 4", "book.d5": "Siku 5",
     "book.customDays": "Idadi ya siku", "book.customNights": "Idadi ya usiku",
-    "book.maxNote": "Kukodisha hudumu siku nne kwa juu — weka oda nyingine kwa muda mrefu zaidi.",
+    "book.maxNote": "Kukodisha hudumu siku tano kwa juu — weka oda nyingine kwa muda mrefu zaidi.",
     "book.weekendNote": "Kifurushi cha Wikendi huanza Ijumaa na kurudi Jumapili kwa bei fixed ya TZS 50,000, pamoja na usafirishaji na uchukuzi bure.",
     "book.nightNote": "Kila usiku huanza 9:00 PM na kuishia 9:00 AM asubuhi, kwa TZS 15,000 kwa usiku.",
     "book.date": "Tarehe ya oda", "book.time": "Saa ya kupelekwa",
@@ -280,7 +280,7 @@ const t = (key) => I18N[lang][key] ?? I18N.en[key] ?? key;
 
 const fmtTZS = (n) => `TZS ${new Intl.NumberFormat("en-US").format(Math.round(n))}`;
 
-const MAX_DAYS = 4;
+const MAX_DAYS = 5;
 const NIGHT_START = "21:00";
 
 function starterDiscount(days) {

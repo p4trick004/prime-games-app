@@ -5,7 +5,7 @@ export const RENTAL_RULES: { title: string; body: string }[] = [
   },
   {
     title: "Rental length",
-    body: "A single booking covers at most four days. If you want to keep playing longer, start another booking before the current one ends.",
+    body: "A single booking covers at most five days. If you want to keep playing longer, start another booking before the current one ends.",
   },
   {
     title: "Weekend package",
@@ -13,7 +13,7 @@ export const RENTAL_RULES: { title: string; body: string }[] = [
   },
   {
     title: "Night package",
-    body: "Nights run from 9:00 PM to 9:00 AM the next morning, at TZS 15,000 per night. You can book up to four nights per rental.",
+    body: "Nights run from 9:00 PM to 9:00 AM the next morning, at TZS 15,000 per night. You can book up to five nights per rental.",
   },
   {
     title: "Delivery",

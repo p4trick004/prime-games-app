@@ -79,8 +79,8 @@ export const RATES = { starter: 25000, weekend: 50000, night: 15000 };
 export const ZONE_FEES = { goba: 6000, sinza: 8000, mbezi: 8000, kigamboni: 10000, magomeni: 10000, oyster: 10000, other: null };
 export const ID_TYPES = ["nida", "licence", "passport"];
 export const PAYMENT_METHODS = ["now", "cod"];
-// A customer may rent at most four days; longer stays need a new booking.
-export const BOOKING_MAX_DAYS = 4;
+// A customer may rent at most five days; longer stays need a new booking.
+export const BOOKING_MAX_DAYS = 5;
 // Weekend rentals always run Friday -> Sunday; nights are always 21:00 -> 09:00.
 export const WEEKEND_START_WEEKDAY = 5;
 export const NIGHT_START_TIME = "21:00";

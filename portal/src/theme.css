@@ -723,7 +723,9 @@ table.data tr:last-child td { border-bottom: 0; }
   .topbar .brand { display: flex; align-items: center; gap: 9px; }
   .topbar .brand .mark { width: 32px; height: 32px; border-radius: 9px; background: var(--cyan); display: grid; place-items: center; color: var(--on-accent); }
   .topbar .brand strong { font: 800 14px var(--font-display); }
-  .topbar .badge { margin-left: auto; }
+  .topbar .notif { margin-left: auto; }
+  /* The topbar bell replaces the dashboard's in-page bell on phones. */
+  .page-head .page-actions .notif { display: none; }
   .mobile-nav {
     display: flex; align-items: stretch; gap: 4px;
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
