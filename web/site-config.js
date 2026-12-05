@@ -4,7 +4,8 @@
 // Any other host keeps the Qoder defaults, so existing hosting is unchanged.
 (function () {
   "use strict";
-  var onVercel = /\.vercel\.app$/.test(location.hostname);
+  var onVercel = /\.vercel\.app$/.test(location.hostname)
+    || /(^|\.)primegames\.co\.tz$/.test(location.hostname);
   window.PG_PORTAL_BASE = onVercel ? "/portal/" : "/app/index.html";
   if (onVercel) {
     window.PG_API_BASE = "https://poaxanthiifatydqbnqq.supabase.co/functions/v1/app";
