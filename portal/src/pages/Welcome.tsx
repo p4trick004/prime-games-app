@@ -17,8 +17,6 @@ export function Welcome() {
   useEffect(() => {
     if (loading || started.current) return;
     started.current = true;
-    // Revisiting the page while already signed in: nothing to confirm.
-    if (session) { navigate("/", { replace: true }); return; }
     adoptSignup().then((ok) => setPhase(ok ? "finishing" : "invalid"));
   }, [adoptSignup, session, loading, navigate]);
 
