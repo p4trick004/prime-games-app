@@ -6,6 +6,7 @@ import { Shell } from "./components/Shell";
 import { Spinner } from "./components/ui";
 import { Login, Register } from "./pages/Auth";
 import { ResetPassword } from "./pages/ResetPassword";
+import { Welcome } from "./pages/Welcome";
 import { Dashboard } from "./pages/Dashboard";
 import { Settings } from "./pages/Settings";
 import { Rules } from "./pages/Rules";
@@ -69,6 +70,7 @@ export default function App() {
             <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
             <Route path="/register" element={<GuestOnly><Register /></GuestOnly>} />
             <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/welcome" element={<Welcome />} />
             <Route path="/rules" element={<Rules />} />
             <Route path="/track" element={<Track />} />
             <Route path="/" element={<Protected><Dashboard /></Protected>} />

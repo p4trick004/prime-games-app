@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Prime Games — Confirm your email</title>
+  <script>
+    // Supabase redirects the signup confirmation email here with the session in
+    // the URL fragment (implicit flow). HashRouter owns the fragment inside
+    // /portal/, so hand the tokens over through sessionStorage, then replace the
+    // history entry so the tokens do not linger in the address bar or history.
+    (function () {
+      var params = new URLSearchParams(location.hash.replace(/^#/, ""));
+      var access = params.get("access_token");
+      var refresh = params.get("refresh_token");
+      var type = params.get("type");
+      var failed = params.get("error") || params.get("error_description");
+      var target = "/portal/#/welcome";
+      if (access && refresh && (!type || type === "signup")) {
+        try {
+          sessionStorage.setItem("pg_signup", JSON.stringify({ access_token: access, refresh_token: refresh }));
+        } catch (e) {
+          target += "?error=storage";
+        }
+      } else if (failed || type === "signup") {
+        target += "?error=expired";
+      }
+      location.replace(target);
+    })();
+  </script>
+</head>
+<body>
+  <p>Confirming your Prime Games email… <a href="/portal/#/welcome">Continue</a></p>
+</body>
+</html>

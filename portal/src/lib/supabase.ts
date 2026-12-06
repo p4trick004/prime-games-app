@@ -24,20 +24,25 @@ export interface Profile {
 // Never active in production builds (SUPABASE_CONFIGURED is true there).
 export const demoMode = import.meta.env.DEV && !SUPABASE_CONFIGURED;
 
-// Supabase recovery links (implicit flow) land on /reset-password with the
-// tokens in the URL fragment. A static page there moves them into sessionStorage
-// because HashRouter cannot read the fragment itself.
+// Supabase auth links (implicit flow) land on a static page with the tokens in
+// the URL fragment. A static page there moves them into sessionStorage because
+// HashRouter cannot read the fragment itself.
 const RECOVERY_HANDOFF_KEY = "pg_recovery";
+const SIGNUP_HANDOFF_KEY = "pg_signup";
 
 export function resetRedirectUrl(): string {
   return `${window.location.origin}/reset-password`;
 }
 
-export function takeRecoveryHandoff(): { access_token: string; refresh_token: string } | null {
+export function signupRedirectUrl(): string {
+  return `${window.location.origin}/welcome`;
+}
+
+function takeHandoff(key: string): { access_token: string; refresh_token: string } | null {
   let raw: string | null = null;
   try {
-    raw = sessionStorage.getItem(RECOVERY_HANDOFF_KEY);
-    if (raw) sessionStorage.removeItem(RECOVERY_HANDOFF_KEY);
+    raw = sessionStorage.getItem(key);
+    if (raw) sessionStorage.removeItem(key);
   } catch {
     return null;
   }
@@ -49,6 +54,14 @@ export function takeRecoveryHandoff(): { access_token: string; refresh_token: st
   } catch {
     return null;
   }
+}
+
+export function takeRecoveryHandoff() {
+  return takeHandoff(RECOVERY_HANDOFF_KEY);
+}
+
+export function takeSignupHandoff() {
+  return takeHandoff(SIGNUP_HANDOFF_KEY);
 }
 
 const demoStore = {

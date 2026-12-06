@@ -142,12 +142,14 @@ export function Login() {
 }
 
 export function Register() {
-  const { signUp } = useAuth();
+  const { signUp, resendConfirmation } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ name: "", email: "", phone: "", password: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
+  const [resendNote, setResendNote] = useState<string | null>(null);
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
 
   async function onSubmit(e: FormEvent) {
@@ -166,15 +168,28 @@ export function Register() {
     else navigate("/");
   }
 
+  async function onResend() {
+    if (!sentTo || resending) return;
+    setResending(true);
+    setResendNote(null);
+    const err = await resendConfirmation(sentTo);
+    setResending(false);
+    setResendNote(err ?? "If this email is registered and not yet confirmed, a new link is on its way.");
+  }
+
   if (sentTo) {
     return (
       <div className="auth-wrap">
         <div className="auth-card">
           <Brand />
           <h1>Check your email</h1>
-          <p className="sub">We sent a confirmation link to <strong>{sentTo}</strong>. Open it to activate your account, then sign in.</p>
+          <p className="sub">If <strong>{sentTo}</strong> isn't already registered, we sent a confirmation link. Open it to activate your account — you'll be signed in automatically.</p>
+          {resendNote ? <p className="auth-alt" style={{ marginBottom: 12 }}>{resendNote}</p> : null}
           <button className="btn btn-primary btn-block" type="button" onClick={() => navigate("/login")}>Go to sign in</button>
-          <p className="auth-alt">Didn't get it? Check spam, or <a href="/">book as a guest</a> in the meantime.</p>
+          <p className="auth-alt">
+            Didn't get it? Check spam, or <button type="button" className="link-button" onClick={onResend} disabled={resending}>{resending ? "sending…" : "resend the email"}</button>.
+          </p>
+          <p className="auth-alt">Already registered? <Link to="/login">Sign in instead</Link>.</p>
         </div>
       </div>
     );

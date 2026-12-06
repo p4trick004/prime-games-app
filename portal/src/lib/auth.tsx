@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { supabase, demoMode, demoGet, demoSignIn, demoSignUp, demoSignOut, takeRecoveryHandoff, resetRedirectUrl, type Profile } from "./supabase";
+import { supabase, demoMode, demoGet, demoSignIn, demoSignUp, demoSignOut, takeRecoveryHandoff, takeSignupHandoff, resetRedirectUrl, signupRedirectUrl, type Profile } from "./supabase";
 
 interface AuthCtx {
   session: Session | null;
@@ -9,6 +9,8 @@ interface AuthCtx {
   accessToken: () => Promise<string | null>;
   signIn: (email: string, password: string) => Promise<string | null>;
   signUp: (name: string, email: string, phone: string, password: string) => Promise<{ error: string | null; needsConfirmation: boolean }>;
+  resendConfirmation: (email: string) => Promise<string | null>;
+  adoptSignup: () => Promise<boolean>;
   signOut: () => Promise<void>;
   updateProfile: (patch: Partial<Profile>) => Promise<string | null>;
   refreshProfile: () => Promise<void>;
@@ -89,13 +91,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
-        options: { data: { full_name: name, phone } },
+        options: { data: { full_name: name, phone }, emailRedirectTo: signupRedirectUrl() },
       });
       if (error) return { error: error.message, needsConfirmation: false };
       // Email confirmation is on for this project: no session until the link is clicked.
       if (!data.session) return { error: null, needsConfirmation: true };
       await supabase.from("profiles").update({ full_name: name, phone }).eq("id", data.session.user.id);
       return { error: null, needsConfirmation: false };
+    },
+    resendConfirmation: async (email) => {
+      if (demoMode) return null;
+      const { error } = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: signupRedirectUrl() } });
+      if (!error) return null;
+      // Don't reveal whether the address is registered/confirmed; only surface throttling.
+      const msg = error.message.toLowerCase();
+      return msg.includes("rate limit") || msg.includes("security purposes") ? error.message : null;
+    },
+    adoptSignup: async () => {
+      if (demoMode) return true;
+      const tokens = takeSignupHandoff();
+      if (!tokens) return false;
+      const { error } = await supabase.auth.setSession(tokens);
+      return !error;
     },
     signOut: async () => {
       if (demoMode) {
