@@ -183,7 +183,7 @@ export function Register() {
         <div className="auth-card">
           <Brand />
           <h1>Check your email</h1>
-          <p className="sub">If <strong>{sentTo}</strong> isn't already registered, we sent a confirmation link. Open it to activate your account — you'll be signed in automatically.</p>
+          <p className="sub">If <strong>{sentTo}</strong> isn't already registered, we sent a confirmation link. Open it to activate your account, then sign in with your password.</p>
           {resendNote ? <p className="auth-alt" style={{ marginBottom: 12 }}>{resendNote}</p> : null}
           <button className="btn btn-primary btn-block" type="button" onClick={() => navigate("/login")}>Go to sign in</button>
           <p className="auth-alt">
