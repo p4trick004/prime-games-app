@@ -307,7 +307,7 @@ table.data tr:last-child td { border-bottom: 0; }
 .benefit-list li { display: flex; gap: 10px; padding: 8px 0; font-size: .9rem; color: var(--dim); }
 .benefit-list li::before { content: "✓"; color: var(--cyan); font-weight: 800; }
 .benefit-list li strong { color: var(--cyan); font-family: var(--font-mono); font-weight: 700; }
-.benefit-list li.todo::before { content: "!"; color: var(--gold); }
+.req-star { color: var(--gold); margin-left: 2px; font-weight: 700; }
 
 .kv { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; border-bottom: 1px dashed var(--line); font-size: .9rem; }
 .kv:last-child { border-bottom: 0; }
@@ -836,7 +836,7 @@ table.data tr:last-child td { border-bottom: 0; }
   .topbar .brand { display: flex; align-items: center; gap: 9px; }
   .topbar .brand .mark { width: 32px; height: 32px; border-radius: 9px; background: var(--cyan); display: grid; place-items: center; color: var(--on-accent); }
   .topbar .brand strong { font: 800 14px var(--font-display); }
-  .topbar .notif { margin-left: auto; }
+  .topbar-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
   /* The topbar bell replaces the dashboard's in-page bell on phones. */
   .page-head .page-actions .notif { display: none; }
   .mobile-nav {

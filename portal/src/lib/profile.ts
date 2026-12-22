@@ -16,17 +16,6 @@ const ID_NUMBER_RE = /^[\w\-/. ]+$/;
 export type RentalProfileField =
   | "full_name" | "phone" | "address" | "zone_key" | "id_type" | "id_number" | "ec_name" | "ec_phone";
 
-export const RENTAL_PROFILE_FIELD_LABELS: Record<RentalProfileField, string> = {
-  full_name: "Full name",
-  phone: "Phone (SMS)",
-  address: "Delivery address",
-  zone_key: "Delivery zone",
-  id_type: "ID type",
-  id_number: "ID number",
-  ec_name: "Emergency contact name",
-  ec_phone: "Emergency contact phone",
-};
-
 const ALL_FIELDS: RentalProfileField[] = [
   "full_name", "phone", "address", "zone_key", "id_type", "id_number", "ec_name", "ec_phone",
 ];

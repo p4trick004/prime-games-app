@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import type { MouseEvent, ReactNode } from "react";
 import { useAuth } from "../lib/auth";
 import { useNotices } from "../lib/notices";
@@ -33,9 +33,14 @@ function TopbarBell() {
 
 export function Shell({ children }: { children: ReactNode }) {
   const { profile, signOut } = useAuth();
+  const navigate = useNavigate();
   const isMobile = useIsMobile();
   const initials = (profile?.full_name ?? "PG").split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
   const premium = profile?.tier === "premium";
+
+  function handleSignOut() {
+    void signOut().finally(() => navigate("/login", { replace: true }));
+  }
 
   // Leaving for the public site ends the session so returning to the portal
   // asks for credentials again.
@@ -73,7 +78,12 @@ export function Shell({ children }: { children: ReactNode }) {
 
       <header className="topbar">
         <span className="brand"><BrandLogo h={12} /><strong>PRIME</strong></span>
-        {isMobile ? <TopbarBell /> : null}
+        <div className="topbar-actions">
+          {isMobile ? <TopbarBell /> : null}
+          <button className="notif-btn" type="button" onClick={handleSignOut} aria-label="Sign out" title="Sign out">
+            <Ic name="logout" size={15} />
+          </button>
+        </div>
       </header>
 
       <main className="main">{children}</main>
@@ -89,9 +99,6 @@ export function Shell({ children }: { children: ReactNode }) {
             <Ic name={n.icon} /> <span>{n.label}</span>
           </NavLink>
         ))}
-        <a className="mnav-item" href="/" onClick={leavePortal}>
-          <Ic name="gamepad" /> <span>Back to Site</span>
-        </a>
       </nav>
     </div>
   );

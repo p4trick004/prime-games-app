@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { useCustomer, type IdDefaults } from "../lib/customer";
 import { api, ApiError } from "../lib/api";
@@ -7,11 +7,10 @@ import { demoMode, type Profile } from "../lib/supabase";
 import { ZONES } from "../lib/pricing";
 import { fmtTZS } from "../lib/format";
 import { NIDA_ERROR, isValidNida, normalizeNida } from "../lib/nida";
-import {
-  ID_TYPE_LABELS, PHONE_RE, RENTAL_PROFILE_FIELD_LABELS, cleanPhone, missingProfileFields,
-  type RentalProfileField,
-} from "../lib/profile";
-import { Badge, Ic } from "../components/ui";
+import { ID_TYPE_LABELS, PHONE_RE, cleanPhone, isRentalProfileComplete } from "../lib/profile";
+import { Badge } from "../components/ui";
+import { KycCard } from "../components/KycCard";
+import { MyRecords } from "./MyRecords";
 
 interface FormState {
   fullName: string;
@@ -23,10 +22,6 @@ interface FormState {
   ecName: string;
   ecPhone: string;
 }
-
-const FIELD_ORDER: RentalProfileField[] = [
-  "full_name", "phone", "zone_key", "address", "id_type", "id_number", "ec_name", "ec_phone",
-];
 
 function valuesFrom(profile: Profile | null, idDefaults: IdDefaults | null): FormState {
   const zone = profile?.zone_key && Object.hasOwn(ZONES, profile.zone_key) ? profile.zone_key : "";
@@ -44,10 +39,10 @@ function valuesFrom(profile: Profile | null, idDefaults: IdDefaults | null): For
   };
 }
 
-const HINT = { color: "var(--dim)", fontSize: ".88rem" } as const;
+const Req = () => <span className="req-star" aria-hidden="true">*</span>;
 
 export function ProfilePage() {
-  const { profile, session, signOut, accessToken, updateProfile, refreshProfile } = useAuth();
+  const { profile, session, accessToken, updateProfile, refreshProfile } = useAuth();
   const { idDefaults, linkPending, refresh: refreshCustomer } = useCustomer();
   const navigate = useNavigate();
 
@@ -63,8 +58,7 @@ export function ProfilePage() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const missing = missingProfileFields(profile);
-  const complete = missing.length === 0;
+  const complete = isRentalProfileComplete(profile);
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     touched.current = true;
@@ -139,15 +133,7 @@ export function ProfilePage() {
       <div className="page-head">
         <div>
           <h1>Your profile {complete ? <Badge tone="green">READY TO RENT</Badge> : <Badge tone="gold">NEEDS DETAILS</Badge>}</h1>
-          <p>Saved once and reused on every booking — when you rent you'll only pick a plan, how to pay and (if different) where to deliver.</p>
         </div>
-        <button
-          className="btn btn-ghost btn-sm"
-          type="button"
-          onClick={async () => { await signOut(); navigate("/login", { replace: true }); }}
-        >
-          <Ic name="logout" size={14} /> Sign out
-        </button>
       </div>
 
       {!complete ? (
@@ -155,7 +141,7 @@ export function ProfilePage() {
           <span className="ico">!</span>
           <p className="grow">
             <strong>Complete your profile to start renting.</strong>{" "}
-            Still needed: {missing.map((f) => RENTAL_PROFILE_FIELD_LABELS[f]).join(", ")}.
+            Fields marked <span className="req-star">*</span> are required.
           </p>
         </div>
       ) : null}
@@ -175,12 +161,12 @@ export function ProfilePage() {
               <h3>Contact details</h3>
               <div style={{ marginTop: 14 }}>
                 <label className="field">
-                  <span>Full name</span>
+                  <span>Full name<Req /></span>
                   <input value={form.fullName} onChange={(e) => update("fullName", e.target.value)} autoComplete="name" />
                 </label>
                 <div className="field-row">
                   <label className="field">
-                    <span>Phone (SMS)</span>
+                    <span>Phone (SMS)<Req /></span>
                     <input value={form.phone} onChange={(e) => update("phone", e.target.value)} inputMode="tel" autoComplete="tel" placeholder="0750 389 393" />
                   </label>
                   <label className="field">
@@ -193,12 +179,9 @@ export function ProfilePage() {
 
             <div className="card">
               <h3>Default delivery location</h3>
-              <p style={{ ...HINT, marginTop: 6 }}>
-                Every booking is delivered here. At checkout you can still choose a different address for that rental.
-              </p>
               <div style={{ marginTop: 12 }}>
                 <label className="field">
-                  <span>Zone</span>
+                  <span>Zone<Req /></span>
                   <select value={form.zone} onChange={(e) => update("zone", e.target.value)}>
                     <option value="" disabled>Choose your zone</option>
                     {Object.entries(ZONES).map(([key, z]) => (
@@ -209,29 +192,25 @@ export function ProfilePage() {
                   </select>
                 </label>
                 <label className="field">
-                  <span>Street address / landmark</span>
+                  <span>Street address / landmark<Req /></span>
                   <input value={form.address} onChange={(e) => update("address", e.target.value)} placeholder="e.g. Goba, near Kimara Corner" />
                 </label>
               </div>
             </div>
+          </div>
 
+          <div className="grid" style={{ gap: 16 }}>
             <div className="card">
               <h3>Identity</h3>
-              <p style={{ ...HINT, marginTop: 6 }}>
-                Printed on your rental agreement and checked at delivery and handover.
-                {profile?.kyc_status === "verified" && profile.kyc_id_masked
-                  ? ` KYC verified (${profile.kyc_id_type?.toUpperCase() ?? "ID"} · ${profile.kyc_id_masked}).`
-                  : ` To verify your ID for KYC, upload a document in Settings.`}
-              </p>
               <div className="field-row" style={{ marginTop: 12 }}>
                 <label className="field">
-                  <span>ID type</span>
+                  <span>ID type<Req /></span>
                   <select value={form.idType} onChange={(e) => update("idType", e.target.value)}>
                     {Object.entries(ID_TYPE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                   </select>
                 </label>
                 <label className="field">
-                  <span>ID number</span>
+                  <span>ID number<Req /></span>
                   <input
                     value={form.idNumber}
                     onChange={(e) => update("idNumber", e.target.value)}
@@ -244,51 +223,16 @@ export function ProfilePage() {
 
             <div className="card">
               <h3>Emergency contact</h3>
-              <p style={{ ...HINT, marginTop: 6 }}>
-                Someone we can reach if we can't get hold of you during a rental. We send them one SMS to let them know you listed them.
-              </p>
               <div className="field-row" style={{ marginTop: 12 }}>
                 <label className="field">
-                  <span>Full name</span>
+                  <span>Full name<Req /></span>
                   <input value={form.ecName} onChange={(e) => update("ecName", e.target.value)} />
                 </label>
                 <label className="field">
-                  <span>Phone</span>
+                  <span>Phone<Req /></span>
                   <input value={form.ecPhone} onChange={(e) => update("ecPhone", e.target.value)} inputMode="tel" placeholder="07XX XXX XXX" />
                 </label>
               </div>
-            </div>
-          </div>
-
-          <div className="grid" style={{ gap: 16 }}>
-            <div className="card">
-              <h3>Profile checklist</h3>
-              <ul className="benefit-list" style={{ marginTop: 10 }}>
-                {FIELD_ORDER.map((f) => {
-                  const ok = !missing.includes(f);
-                  return (
-                    <li key={f} className={ok ? undefined : "todo"} style={ok ? undefined : { color: "var(--text)" }}>
-                      <span>
-                        <strong style={ok ? undefined : { color: "var(--gold)", fontFamily: "var(--font-body)" }}>
-                          {ok ? RENTAL_PROFILE_FIELD_LABELS[f] : `Needed · ${RENTAL_PROFILE_FIELD_LABELS[f]}`}
-                        </strong>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-
-            <div className="card">
-              <h3>Booking will only ask</h3>
-              <ul className="benefit-list" style={{ marginTop: 10 }}>
-                <li><span><strong style={{ color: "var(--text)", fontFamily: "var(--font-body)" }}>Plan &amp; schedule</strong><br />Starter, Weekend or Night package and when you want it.</span></li>
-                <li><span><strong style={{ color: "var(--text)", fontFamily: "var(--font-body)" }}>Payment type</strong><br />Pay now via M-Pesa or cash on delivery.</span></li>
-                <li><span><strong style={{ color: "var(--text)", fontFamily: "var(--font-body)" }}>A different address</strong><br />Optional — only when this rental goes somewhere other than your default.</span></li>
-              </ul>
-              <p style={{ ...HINT, marginTop: 10 }}>
-                Name, phone, ID, emergency contact and your default address come from this profile. Manage KYC documents and phone verification in <Link to="/settings">Settings</Link>.
-              </p>
             </div>
           </div>
         </div>
@@ -301,6 +245,15 @@ export function ProfilePage() {
           </button>
         </div>
       </form>
+
+      <div className="grid" style={{ gap: 16, marginTop: 22 }}>
+        <KycCard idType={form.idType} idNumber={form.idNumber} />
+        <div className="card">
+          <h3>Loyalty points</h3>
+          <div className="mono gold" style={{ fontSize: "1.8rem", fontWeight: 700, marginTop: 8 }}>{profile?.loyalty_points ?? 0}</div>
+        </div>
+        <MyRecords />
+      </div>
     </>
   );
 }

@@ -6,7 +6,7 @@ import { useMyBookings } from "../lib/bookings";
 import { useMyRentals, RENTAL_STATUS_LABEL, RENTAL_STATUS_TONE } from "../lib/rentals";
 import type { Rental } from "../lib/rentals";
 import { useMyPayments } from "../lib/payments";
-import { PACKAGE_META, RATES } from "../lib/pricing";
+import { PACKAGE_META } from "../lib/pricing";
 import { fmtTZS, fmtDateShort } from "../lib/format";
 import { fmtStamp } from "../lib/adminLabels";
 import { WHATSAPP_NUMBER } from "../config";
@@ -17,7 +17,6 @@ import { NotificationBell } from "../components/NotificationBell";
 import { buildNotices } from "../lib/notices";
 
 const WA_LINK = `https://wa.me/${WHATSAPP_NUMBER}`;
-const FROM_RATE = Math.min(RATES.starter, RATES.weekend, RATES.night);
 
 function pkgName(key: string | null | undefined): string {
   return key && key in PACKAGE_META ? PACKAGE_META[key as keyof typeof PACKAGE_META].name : "PS5 rental";
@@ -120,7 +119,6 @@ export function Dashboard() {
         </div>
         <div className="page-actions">
           <NotificationBell items={notices} />
-          <button type="button" className="btn btn-primary" onClick={() => setBookingOpen(true)}><Ic name="plus" size={15} /> Rent Now</button>
         </div>
       </div>
 
@@ -276,7 +274,6 @@ export function Dashboard() {
             <div className="dash-hero-ctas">
               <button type="button" className="btn btn-primary" onClick={() => setBookingOpen(true)}>Book PS5</button>
             </div>
-            <p className="dash-hero-fine">Packages from {fmtTZS(FROM_RATE)} · Delivery extra</p>
           </div>
 
           <div className="dash-hero-timer is-idle">
