@@ -62,7 +62,15 @@ const upRes = await fetch(`${ORIGIN}/storage/v1/object/upload/sign/${up.bucket}/
 if (!upRes.ok) throw new Error(`upload -> ${upRes.status}`);
 await call("kyc_register", { customer: amina.access_token, body: { storage_path: up.storage_path, doc_type: "nida", mime_type: "image/png", file_name: "kyc-test.png", size_bytes: png.length } });
 console.log("amina KYC: submitted + document uploaded privately");
-const aminaBooking = await call("create_booking", { customer: amina.access_token, body: { ...bookingBase, zone: "goba", name: "Amina Test", phone: "0712345678", address: "Test Street 1, Goba (harness)", id_number: "19900101-00001-00001-01", start_date: day(4), start_time: "10:00" } });
+const aminaProfile = await call("update_rental_profile", { customer: amina.access_token, body: {
+  full_name: "Amina Test", phone: "0712345678", zone: "goba", address: "Test Street 1, Goba (harness)",
+  id_type: "nida", id_number: "19900101-00001-00001-01", ec_name: "Guest Contact", ec_phone: "0755999888",
+} });
+console.log("amina rental profile:", aminaProfile.ok ? "complete" : JSON.stringify(aminaProfile));
+// Member booking: only the package, schedule and payment type — details come from the profile.
+const aminaBooking = await call("create_booking", { customer: amina.access_token, body: {
+  package: "starter", days: 1, start_date: day(4), start_time: "10:00", payment_method: "now",
+} });
 console.log("amina booking:", JSON.stringify(aminaBooking).slice(0, 120));
 
 // Guest booking on the same number, placed without signing in: the claimable

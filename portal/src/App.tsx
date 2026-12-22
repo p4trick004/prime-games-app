@@ -1,6 +1,7 @@
 import { HashRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import type { ReactNode } from "react";
 import { AuthProvider, useAuth } from "./lib/auth";
+import { isRentalProfileComplete } from "./lib/profile";
 import { CustomerProvider } from "./lib/customer";
 import { Shell } from "./components/Shell";
 import { Spinner } from "./components/ui";
@@ -8,6 +9,7 @@ import { Login, Register } from "./pages/Auth";
 import { ResetPassword } from "./pages/ResetPassword";
 import { Welcome } from "./pages/Welcome";
 import { Dashboard } from "./pages/Dashboard";
+import { ProfilePage } from "./pages/Profile";
 import { Settings } from "./pages/Settings";
 import { Rules } from "./pages/Rules";
 import { Track } from "./pages/Track";
@@ -25,10 +27,16 @@ import { AdminPayments } from "./pages/admin/AdminPayments";
 import { AdminSecurity } from "./pages/admin/AdminSecurity";
 
 function Protected({ children }: { children: ReactNode }) {
-  const { session, loading } = useAuth();
+  const { session, loading, profile } = useAuth();
   const location = useLocation();
   if (loading) return <Spinner />;
   if (!session) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  // Members complete their rental details before anything else: right after
+  // account creation (and for legacy members on next sign-in) they land here.
+  // Settings stays reachable so they can still sign out or verify their phone.
+  if (profile && !isRentalProfileComplete(profile) && location.pathname !== "/profile" && location.pathname !== "/settings") {
+    return <Navigate to="/profile" replace />;
+  }
   return <Shell>{children}</Shell>;
 }
 
@@ -77,7 +85,7 @@ export default function App() {
             <Route path="/t/:token" element={<TrackToken />} />
             <Route path="/" element={<Protected><Dashboard /></Protected>} />
             <Route path="/browse" element={<Protected><Navigate to="/" replace state={{ openBooking: true }} /></Protected>} />
-            <Route path="/profile" element={<Protected><Navigate to="/settings" replace /></Protected>} />
+            <Route path="/profile" element={<Protected><ProfilePage /></Protected>} />
             <Route path="/settings" element={<Protected><Settings /></Protected>} />
             <Route path="/admin/login" element={<AdminLogin />} />
             <Route path="/admin/*" element={<AdminArea />} />

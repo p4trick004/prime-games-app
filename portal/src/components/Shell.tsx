@@ -8,6 +8,7 @@ import { NotificationBell } from "./NotificationBell";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: "grid", end: true },
+  { to: "/profile", label: "Profile", icon: "user", end: false },
   { to: "/settings", label: "Settings", icon: "settings", end: false },
 ] as const;
 

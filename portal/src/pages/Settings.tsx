@@ -8,7 +8,7 @@ import { fmtTZS } from "../lib/format";
 import { NIDA_ERROR, isValidNida, normalizeNida } from "../lib/nida";
 import { WHATSAPP_NUMBER } from "../config";
 import { Badge, Ic } from "../components/ui";
-import { PersonalInfoCard, NotificationsCard, SecurityCard, AppearanceCard, DangerZoneCard } from "../components/AccountPreferences";
+import { NotificationsCard, SecurityCard, AppearanceCard, DangerZoneCard } from "../components/AccountPreferences";
 import { MyRecords } from "./MyRecords";
 
 const OTP_ERROR_TEXT: Record<string, string> = {
@@ -280,7 +280,7 @@ export function Settings() {
                 : <Badge tone="gray">NOT SUBMITTED</Badge>}
             </h3>
             <p style={{ color: "var(--dim)", fontSize: ".88rem" }}>
-              No deposit — we verify a government ID instead. Only the last 4 digits are stored on your profile; documents stay private.
+              No deposit — we verify a government ID instead. KYC documents stay private; the badge shows only the last 4 digits.
             </p>
             {profile?.kyc_status === "verified" ? (
               <p style={{ fontSize: ".9rem", margin: 0 }}>
@@ -459,7 +459,6 @@ export function Settings() {
 
       <div className="grid two">
         <div className="grid" style={{ gap: 16 }}>
-          <PersonalInfoCard />
           <NotificationsCard />
           <SecurityCard />
         </div>

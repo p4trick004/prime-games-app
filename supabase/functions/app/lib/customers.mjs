@@ -5,12 +5,36 @@
 // members have auth_user_id set (standard/premium). Linking attaches the auth user
 // to the EXISTING guest customer (preserving its bookings/rentals/ledger history),
 // never merging two customers and never using unverified contact details.
-import { normalizePhone } from "./core.mjs";
+import { normalizePhone, ZONE_FEES, ID_TYPES, ID_NUMBER_RE } from "./core.mjs";
 
 export async function getProfile(supabase, userId) {
   const { data, error } = await supabase.from("profiles").select("*").eq("id", userId).maybeSingle();
   if (error) throw new Error("database_request_failed");
   return data ?? null;
+}
+
+// Rental-essential details a member keeps on their profile before booking.
+// Mirrors the booking validation so a member booking can reuse them verbatim;
+// returns null while any required detail is missing or invalid.
+export function rentalProfileFrom(profile) {
+  if (!profile) return null;
+  const name = typeof profile.full_name === "string" ? profile.full_name.trim() : "";
+  const phone = normalizePhone(profile.phone);
+  const address = typeof profile.address === "string" ? profile.address.trim() : "";
+  const zoneKey = typeof profile.zone_key === "string" && Object.hasOwn(ZONE_FEES, profile.zone_key) ? profile.zone_key : null;
+  const idType = typeof profile.id_type === "string" && ID_TYPES.includes(profile.id_type) ? profile.id_type : null;
+  const idNumber = typeof profile.id_number === "string" ? profile.id_number.trim() : "";
+  const ecName = typeof profile.ec_name === "string" ? profile.ec_name.trim() : "";
+  const ecPhone = normalizePhone(profile.ec_phone);
+  const valid = name.length >= 2 && name.length <= 120
+    && !!phone
+    && address.length >= 3 && address.length <= 200
+    && !!zoneKey
+    && !!idType
+    && idNumber.length >= 4 && idNumber.length <= 64 && ID_NUMBER_RE.test(idNumber)
+    && ecName.length >= 2 && ecName.length <= 120
+    && !!ecPhone;
+  return valid ? { name, phone, address, zoneKey, idType, idNumber, ecName, ecPhone } : null;
 }
 
 export async function getCustomerByAuth(supabase, userId) {

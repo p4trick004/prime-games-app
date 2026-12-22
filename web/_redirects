@@ -1,0 +1,4 @@
+/book /aliases/book 200
+/reset-password /aliases/reset-password 200
+/admin/login /aliases/admin-login 200
+/admin /aliases/admin 200

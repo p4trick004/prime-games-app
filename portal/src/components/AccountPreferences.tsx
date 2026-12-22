@@ -1,44 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../lib/auth";
-import { useCustomer } from "../lib/customer";
 import { WHATSAPP_NUMBER } from "../config";
 import { applyTheme, getTheme, type Theme } from "../lib/theme";
-
-export function PersonalInfoCard() {
-  const { profile, session, updateProfile } = useAuth();
-  const { refresh: refreshCustomer } = useCustomer();
-  const [name, setName] = useState(profile?.full_name ?? "");
-  const [phone, setPhone] = useState(profile?.phone ?? "");
-  const [address, setAddress] = useState(profile?.address ?? "");
-  const [saved, setSaved] = useState(false);
-  const [saveErr, setSaveErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function save() {
-    setBusy(true); setSaved(false); setSaveErr(null);
-    const err = await updateProfile({ full_name: name.trim(), phone: phone.trim(), address: address.trim() });
-    setBusy(false);
-    if (err) setSaveErr(err);
-    else { setSaved(true); void refreshCustomer(); }
-  }
-
-  return (
-    <div className="card">
-      <h3>Personal information</h3>
-      <div style={{ marginTop: 14 }}>
-        <label className="field"><span>Full name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <div className="field-row">
-          <label className="field"><span>Phone (SMS)</span><input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" /></label>
-          <label className="field"><span>Email</span><input value={session?.user.email ?? ""} disabled /></label>
-        </div>
-        <label className="field"><span>Default delivery address</span><input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Zone + street / landmark" /></label>
-        {saveErr ? <p className="form-error" role="alert">{saveErr}</p> : null}
-        {saved ? <p style={{ color: "var(--green)", fontSize: ".85rem", margin: "0 0 10px" }}>✓ Saved.</p> : null}
-        <button className="btn btn-primary btn-sm" type="button" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save changes"}</button>
-      </div>
-    </div>
-  );
-}
 
 export function NotificationsCard() {
   const { profile, updateProfile } = useAuth();

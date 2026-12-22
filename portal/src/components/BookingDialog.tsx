@@ -1,20 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "../lib/auth";
-import { useCustomer } from "../lib/customer";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import {
   RATES, ZONES, PACKAGE_META, PREINSTALLED_GAMES, MAX_RENTAL_DAYS, NIGHT_START,
   priceBooking, type PackageKey,
 } from "../lib/pricing";
 import { BOOKING_STEPS, canAdvance, isDraftDirty, isFridayDate, nextFriday } from "../lib/bookingFlow";
+import { cleanPhone } from "../lib/profile";
 import { fmtTZS, fmtDate, fmtTime, addDays, eatToday } from "../lib/format";
-import { NIDA_ERROR, isValidNida, normalizeNida } from "../lib/nida";
 import { RENTAL_RULES } from "../lib/rules";
 import { Badge, GamepadMark, Ic } from "./ui";
 
-const PHONE_RE = /^(\+?255|0)[67]\d{8}$/;
-const cleanPhone = (v: string) => v.replace(/[\s\-()]/g, "");
 const DAY_CHIPS = [1, 2, 3, 4, 5];
 
 function PlanStep({ pkg, setPkg }: { pkg: PackageKey | null; setPkg: (p: PackageKey) => void }) {
@@ -57,22 +54,18 @@ interface Props {
 
 export function BookingDialog({ onClose, onBooked }: Props) {
   const { profile, accessToken } = useAuth();
-  const { idDefaults } = useCustomer();
+
+  const defaultZoneKey = profile?.zone_key && Object.hasOwn(ZONES, profile.zone_key) ? profile.zone_key : "goba";
+  const defaultAddress = (profile?.address ?? "").trim();
 
   const [step, setStep] = useState(0);
   const [pkg, setPkgState] = useState<PackageKey | null>(null);
   const [days, setDays] = useState(1);
   const [startDate, setStartDate] = useState(eatToday());
   const [startTime, setStartTime] = useState("10:00");
-  const [zone, setZone] = useState("goba");
-  const [address, setAddress] = useState(profile?.address ?? "");
-
-  const [name, setName] = useState(profile?.full_name ?? "");
-  const [phone, setPhone] = useState(profile?.phone ?? "");
-  const [idType, setIdType] = useState(profile?.kyc_id_type ?? "nida");
-  const [idNumber, setIdNumber] = useState("");
-  const [ecName, setEcName] = useState("");
-  const [ecPhone, setEcPhone] = useState("");
+  const [customLocation, setCustomLocation] = useState(false);
+  const [zone, setZone] = useState(defaultZoneKey);
+  const [address, setAddress] = useState(defaultAddress);
   const [paymentMethod, setPaymentMethod] = useState<"now" | "cod">("now");
   const [agreed, setAgreed] = useState(false);
 
@@ -93,7 +86,6 @@ export function BookingDialog({ onClose, onBooked }: Props) {
   const rulesLinkRef = useRef<HTMLAnchorElement>(null);
   const openerRef = useRef<Element | null>(null);
   const submittingRef = useRef(false);
-  const prefilledRef = useRef(false);
 
   const setPkg = (p: PackageKey) => {
     setPkgState(p);
@@ -108,20 +100,30 @@ export function BookingDialog({ onClose, onBooked }: Props) {
     }
   };
 
-  // Verified customers get their saved ID filled in instead of retyping it.
-  useEffect(() => {
-    if (prefilledRef.current || !idDefaults || profile?.kyc_status !== "verified") return;
-    prefilledRef.current = true;
-    setIdType(idDefaults.id_type);
-    setIdNumber(idDefaults.id_number);
-  }, [idDefaults, profile?.kyc_status]);
+  function startCustomLocation() {
+    setZone(defaultZoneKey);
+    setAddress(defaultAddress);
+    setCustomLocation(true);
+    setError(null);
+  }
 
-  const price = useMemo(() => (pkg ? priceBooking(pkg, days, zone) : null), [pkg, days, zone]);
+  function useDefaultLocation() {
+    setCustomLocation(false);
+    setError(null);
+  }
+
+  const effectiveZone = customLocation ? zone : defaultZoneKey;
+  const effectiveAddress = customLocation ? address.trim() : defaultAddress;
+
+  const price = useMemo(() => (pkg ? priceBooking(pkg, days, effectiveZone) : null), [pkg, days, effectiveZone]);
   const endDate = pkg ? addDays(startDate, pkg === "weekend" ? 2 : days) : startDate;
 
   const today = eatToday();
-  const canNext = canAdvance(step, { pkg, startDate, address, today });
-  const draftDirty = isDraftDirty({ pkg, idNumber, ecName, ecPhone });
+  const canNext = canAdvance(step, {
+    pkg, startDate, startTime: pkg === "night" ? NIGHT_START : startTime, today,
+    customLocation, address: customLocation ? address : "",
+  });
+  const draftDirty = isDraftDirty({ pkg, customLocation, address: customLocation ? address : "" });
 
   // Lock the page behind the dialog: no scroll, and the app subtree (which is
   // outside this portal) is hidden from pointer, keyboard and screen readers.
@@ -225,37 +227,25 @@ export function BookingDialog({ onClose, onBooked }: Props) {
     if (!pkg || !price || submittingRef.current) return;
     setError(null);
     if (pkg === "weekend" && !isFridayDate(startDate)) { setError("Weekend rentals must start on a Friday."); return; }
-    if (!PHONE_RE.test(cleanPhone(phone))) { setError("Enter a valid Tanzanian phone number (e.g. 0750389393)."); return; }
-    if (!PHONE_RE.test(cleanPhone(ecPhone))) { setError("Enter a valid emergency contact phone number."); return; }
-    if (idType === "nida" ? !isValidNida(idNumber) : idNumber.trim().length < 4) {
-      setError(idType === "nida" ? NIDA_ERROR : "Enter your full ID number — we verify it before delivery.");
-      return;
-    }
-    if (name.trim().length < 2) { setError("Enter your full name."); return; }
-    if (ecName.trim().length < 2) { setError("Enter an emergency contact name."); return; }
+    if (customLocation && effectiveAddress.length < 3) { setError("Enter the delivery address or nearest landmark for this rental."); return; }
     if (!agreed) { setError("Please accept the rental rules to continue."); return; }
 
     submittingRef.current = true;
     setBusy(true);
     try {
       const token = await accessToken();
+      // Member details (name, phone, ID, emergency contact, zone and address)
+      // come from the saved rental profile; only a non-default location is sent.
       const res = await api<{ booking: { ref: string; total: number }; pay_to?: { mpesa_number: string; name: string } }>("create_booking", {
         method: "POST",
         token,
         body: {
           package: pkg,
-          zone,
           days: pkg === "weekend" ? 1 : days,
-          name: name.trim(),
-          phone: cleanPhone(phone),
-          address: address.trim(),
           start_date: startDate,
           start_time: pkg === "night" ? NIGHT_START : startTime,
-          id_type: idType,
-          id_number: idType === "nida" ? normalizeNida(idNumber) : idNumber.trim(),
-          ec_name: ecName.trim(),
-          ec_phone: cleanPhone(ecPhone),
           payment_method: paymentMethod,
+          ...(customLocation ? { zone, address: effectiveAddress } : {}),
           notes: `Games: ${PREINSTALLED_GAMES.join("; ")}`.slice(0, 400),
         },
       });
@@ -267,9 +257,15 @@ export function BookingDialog({ onClose, onBooked }: Props) {
       });
       onBooked?.();
     } catch (e) {
-      setError(e instanceof Error && e.message === "invalid_input"
-        ? "Some details look off — check the highlighted fields and try again."
-        : "We couldn't send your booking. Check your connection and try again.");
+      if (e instanceof ApiError && e.message === "profile_incomplete") {
+        setError("Your rental profile is incomplete. Open your Profile page, finish the missing details, then book again.");
+      } else if (e instanceof ApiError && e.message === "invalid_input") {
+        setError("Some details look off — check your schedule and delivery address, then try again.");
+      } else if (e instanceof ApiError && e.message === "unauthorized") {
+        setError("Your session has expired. Sign in again to book.");
+      } else {
+        setError("We couldn't send your booking. Check your connection and try again.");
+      }
     } finally {
       submittingRef.current = false;
       setBusy(false);
@@ -295,7 +291,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
       const res = await api<{ booking: { payment_status: string; payment_claimed_at?: string | null } }>("booking_payment_complete", {
         method: "POST",
         token,
-        body: { ref: success.ref, phone: cleanPhone(phone) },
+        body: { ref: success.ref, phone: cleanPhone(profile?.phone ?? "") },
       });
       if (res.booking?.payment_status === "paid" || res.booking?.payment_claimed_at) setClaimed(true);
     } catch {
@@ -307,7 +303,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
 
   const headline = BOOKING_STEPS[step];
   const firstName = (profile?.full_name ?? "").split(/\s+/)[0];
-  const zoneShort = ZONES[zone]?.label.split(" /")[0] ?? zone;
+  const zoneShort = ZONES[effectiveZone]?.label.split(" /")[0] ?? effectiveZone;
   const recap = pkg === null
     ? "Pick a plan to unlock live pricing"
     : pkg === "weekend"
@@ -324,7 +320,11 @@ export function BookingDialog({ onClose, onBooked }: Props) {
         </span>
       </div>
       <div className="bd-head-tools">
-        {!success ? <span className="bd-counter" aria-hidden="true">{String(step + 1).padStart(2, "0")}<i>/03</i></span> : null}
+        {!success ? (
+          <span className="bd-counter" aria-hidden="true">
+            {String(step + 1).padStart(2, "0")}<i>/{String(BOOKING_STEPS.length).padStart(2, "0")}</i>
+          </span>
+        ) : null}
         <button
           type="button"
           className="bd-close"
@@ -423,7 +423,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
               <span className="bd-confirm-ico"><Ic name="shield" size={22} /></span>
               <p className="bd-eyebrow">UNSAVED BOOKING</p>
               <h2 id="bd-heading">Leave this booking?</h2>
-              <p>Your plan and details will be discarded. Nothing has been booked or charged yet.</p>
+              <p>Your plan will be discarded. Nothing has been booked or charged yet.</p>
               <div className="bd-confirm-actions">
                 <button className="btn btn-primary" type="button" onClick={() => setConfirmLeave(false)} autoFocus>Keep editing</button>
                 <button className="btn btn-ghost bd-danger" type="button" onClick={close}>Discard booking</button>
@@ -440,127 +440,131 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                   <p className="bd-sub">{headline.sub}</p>
                 </div>
 
-                {step === 0 ? <PlanStep pkg={pkg} setPkg={setPkg} /> : null}
-
-                {step === 1 && pkg ? (
-                  <div className="bd-two">
-                    <div className="bd-panel">
-                      <h3>Schedule</h3>
-                      {pkg === "weekend" ? (
-                        <p className="bd-note">
-                          The Weekend Package runs Friday → Sunday at a fixed {fmtTZS(RATES.weekend)}. Pick a Friday start date.
-                        </p>
-                      ) : pkg === "night" ? (
-                        <div className="field">
-                          <span>Nights</span>
-                          <div className="bd-chips">
-                            {DAY_CHIPS.map((d) => (
-                              <button key={d} type="button" className={`btn btn-sm ${days === d ? "btn-primary" : "btn-ghost"}`} onClick={() => setDays(d)}>
-                                {d} {d === 1 ? "night" : "nights"}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="field"><span>Days</span>
+                {step === 0 ? (
+                  <>
+                    <PlanStep pkg={pkg} setPkg={setPkg} />
+                    {pkg ? (
+                      <div className="bd-panel" style={{ marginTop: 14 }}>
+                        <h3>Schedule</h3>
+                        {pkg === "weekend" ? (
+                          <p className="bd-note">
+                            The Weekend Package runs Friday → Sunday at a fixed {fmtTZS(RATES.weekend)}. Pick a Friday start date.
+                          </p>
+                        ) : pkg === "night" ? (
+                          <div className="field">
+                            <span>Nights</span>
                             <div className="bd-chips">
                               {DAY_CHIPS.map((d) => (
                                 <button key={d} type="button" className={`btn btn-sm ${days === d ? "btn-primary" : "btn-ghost"}`} onClick={() => setDays(d)}>
-                                  {d} {d === 1 ? "day" : "days"}{d >= 3 ? ` · −${fmtTZS(d >= 4 ? 7000 : 5000)}` : ""}
+                                  {d} {d === 1 ? "night" : "nights"}
                                 </button>
                               ))}
                             </div>
                           </div>
-                          <p className="bd-hint">Maximum 5 days per rental · 3 days −TSh 5,000 · 4+ days −TSh 7,000</p>
-                        </>
-                      )}
-                      <div className="field-row">
-                        <label className="field">
-                          <span>{pkg === "night" ? "Start night" : "Start date"}</span>
-                          <input
-                            type="date"
-                            min={today}
-                            value={startDate}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              setStartDate(!v ? v : pkg === "weekend" ? nextFriday(v) : v);
-                            }}
-                          />
-                        </label>
-                        {pkg === "night" ? (
-                          <label className="field">
-                            <span>Time</span>
-                            <input value={`${fmtTime(NIGHT_START)} → 9:00 AM`} readOnly />
-                          </label>
                         ) : (
-                          <label className="field">
-                            <span>Preferred time</span>
-                            <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-                          </label>
+                          <>
+                            <div className="field"><span>Days</span>
+                              <div className="bd-chips">
+                                {DAY_CHIPS.map((d) => (
+                                  <button key={d} type="button" className={`btn btn-sm ${days === d ? "btn-primary" : "btn-ghost"}`} onClick={() => setDays(d)}>
+                                    {d} {d === 1 ? "day" : "days"}{d >= 3 ? ` · −${fmtTZS(d >= 4 ? 7000 : 5000)}` : ""}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            <p className="bd-hint">Maximum 5 days per rental · 3 days −TSh 5,000 · 4+ days −TSh 7,000</p>
+                          </>
                         )}
+                        <div className="field-row">
+                          <label className="field">
+                            <span>{pkg === "night" ? "Start night" : "Start date"}</span>
+                            <input
+                              type="date"
+                              min={today}
+                              value={startDate}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setStartDate(!v ? v : pkg === "weekend" ? nextFriday(v) : v);
+                              }}
+                            />
+                          </label>
+                          {pkg === "night" ? (
+                            <label className="field">
+                              <span>Time</span>
+                              <input value={`${fmtTime(NIGHT_START)} → 9:00 AM`} readOnly />
+                            </label>
+                          ) : (
+                            <label className="field">
+                              <span>Preferred time</span>
+                              <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+                            </label>
+                          )}
+                        </div>
+                        {pkg === "weekend" ? (
+                          <p className="bd-hint" style={{ marginBottom: 0 }}>
+                            {fmtDate(startDate)} → {fmtDate(addDays(startDate, 2))} · returns Sunday.
+                          </p>
+                        ) : pkg === "night" ? (
+                          <p className="bd-hint" style={{ marginBottom: 0 }}>Every night runs 9:00 PM to 9:00 AM the next morning.</p>
+                        ) : null}
                       </div>
-                      {pkg === "weekend" ? (
-                        <p className="bd-hint">
-                          {fmtDate(startDate)} → {fmtDate(addDays(startDate, 2))} · returns Sunday.
-                        </p>
-                      ) : pkg === "night" ? (
-                        <p className="bd-hint">Every night runs 9:00 PM to 9:00 AM the next morning.</p>
-                      ) : null}
-                    </div>
-
-                    <div className="bd-panel">
-                      <h3>Delivery</h3>
-                      <label className="field">
-                        <span>Zone</span>
-                        <select value={zone} onChange={(e) => setZone(e.target.value)}>
-                          {Object.entries(ZONES).map(([k, z]) => (
-                            <option key={k} value={k}>{z.label}{z.fee === null ? " — fee agreed with rider" : ` — ${fmtTZS(z.fee)}`}</option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="field">
-                        <span>Street address / landmark</span>
-                        <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="e.g. Goba, near Kimara Corner" />
-                      </label>
-                      {price?.freeDelivery ? <p className="bd-free">✓ Free delivery applies to the Weekend Package.</p> : <p className="bd-hint">Delivery is charged once (round trip) for this package.</p>}
-                    </div>
-                  </div>
+                    ) : null}
+                  </>
                 ) : null}
 
-                {step === 2 && pkg && price ? (
+                {step === 1 && pkg && price ? (
                   <div className="bd-two bd-review">
-                    <div className="bd-panel">
-                      <h3>Your details</h3>
-                      <div className="field-row">
-                        <label className="field"><span>Full name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
-                        <label className="field"><span>Phone (SMS)</span><input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0750389393" inputMode="tel" /></label>
-                      </div>
-                      <div className="field-row">
-                        <label className="field">
-                          <span>ID type</span>
-                          <select value={idType} onChange={(e) => setIdType(e.target.value)}>
-                            <option value="nida">NIDA ID</option>
-                            <option value="licence">Driver's licence</option>
-                            <option value="passport">Passport</option>
-                          </select>
-                        </label>
-                        <label className="field"><span>ID number</span><input value={idNumber} onChange={(e) => setIdNumber(e.target.value)} /></label>
-                      </div>
-                      {profile?.kyc_status === "verified" && idNumber ? (
-                        <p className="bd-free">✓ ID auto-filled from your verified account — edit it if it has changed.</p>
-                      ) : null}
-                      <div className="field-row">
-                        <label className="field"><span>Emergency contact</span><input value={ecName} onChange={(e) => setEcName(e.target.value)} /></label>
-                        <label className="field"><span>Their phone</span><input value={ecPhone} onChange={(e) => setEcPhone(e.target.value)} inputMode="tel" /></label>
-                      </div>
-                      <p className="bd-hint">We message your emergency contact to let them know you listed them.</p>
-                      <div className="field">
-                        <span>Payment</span>
+                    <div className="grid" style={{ gap: 14 }}>
+                      <div className="bd-panel">
+                        <h3>Payment type</h3>
                         <div className="bd-chips">
-                          <button type="button" className={`btn btn-sm ${paymentMethod === "now" ? "btn-primary" : "btn-ghost"}`} onClick={() => setPaymentMethod("now")}>Pay now</button>
+                          <button type="button" className={`btn btn-sm ${paymentMethod === "now" ? "btn-primary" : "btn-ghost"}`} onClick={() => setPaymentMethod("now")}>Pay now · M-Pesa</button>
                           <button type="button" className={`btn btn-sm ${paymentMethod === "cod" ? "btn-primary" : "btn-ghost"}`} onClick={() => setPaymentMethod("cod")}>Cash on delivery</button>
                         </div>
+                        <p className="bd-hint" style={{ marginTop: 10, marginBottom: 0 }}>
+                          {paymentMethod === "now"
+                            ? "Pay the total into our M-Pesa merchant till after booking, then tap “I've completed payment”."
+                            : "Pay the rider in cash when your console is handed over."}
+                        </p>
+                      </div>
+
+                      <div className="bd-panel">
+                        <h3>Delivery location</h3>
+                        {!customLocation ? (
+                          <>
+                            <dl style={{ margin: "0 0 10px" }}>
+                              <div className="kv"><dt>Zone</dt><dd>{ZONES[defaultZoneKey]?.label ?? defaultZoneKey}</dd></div>
+                              <div className="kv"><dt>Address</dt><dd>{defaultAddress}</dd></div>
+                            </dl>
+                            {price.freeDelivery
+                              ? <p className="bd-free">✓ Free delivery applies to the Weekend Package.</p>
+                              : <p className="bd-hint">Your saved address from your profile.</p>}
+                            <button className="btn btn-ghost btn-sm" type="button" onClick={startCustomLocation}>
+                              Deliver somewhere else
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <label className="field">
+                              <span>Zone</span>
+                              <select value={zone} onChange={(e) => setZone(e.target.value)}>
+                                {Object.entries(ZONES).map(([k, z]) => (
+                                  <option key={k} value={k}>{z.label}{z.fee === null ? " — fee agreed with rider" : ` — ${fmtTZS(z.fee)}`}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="field">
+                              <span>Street address / landmark</span>
+                              <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="e.g. Sinza, near Mwenge" />
+                            </label>
+                            {price.freeDelivery
+                              ? <p className="bd-free">✓ Free delivery applies to the Weekend Package.</p>
+                              : <p className="bd-hint">Charged for this rental only — your saved address stays unchanged.</p>}
+                            <button className="btn btn-ghost btn-sm" type="button" onClick={useDefaultLocation}>
+                              Use my default address
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -580,9 +584,10 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                         <div className="kv"><dt>Rental</dt><dd className="mono">{fmtTZS(price.rental + price.discount)}</dd></div>
                         {price.discount > 0 ? <div className="kv"><dt>Multi-day discount</dt><dd className="mono" style={{ color: "var(--green)" }}>−{fmtTZS(price.discount)}</dd></div> : null}
                         <div className="kv">
-                          <dt>Delivery ({ZONES[zone]?.label.split(" /")[0]})</dt>
+                          <dt>Delivery ({ZONES[effectiveZone]?.label.split(" /")[0]})</dt>
                           <dd className="mono">{price.freeDelivery ? <span style={{ color: "var(--green)" }}>FREE</span> : price.delivery === null ? "Agreed with rider" : fmtTZS(price.delivery)}</dd>
                         </div>
+                        <div className="kv"><dt>Deliver to</dt><dd>{effectiveAddress}</dd></div>
                         <div className="kv bd-total-row"><dt>Total</dt><dd className="mono gold bd-total">{fmtTZS(price.total)}</dd></div>
                       </dl>
                       <ul className="bd-terms">

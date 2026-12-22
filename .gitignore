@@ -3,13 +3,12 @@ node_modules/
 .pnp
 .pnp.js
 
-# Build output (Vite portal builds into web/app locally, web/portal on Vercel)
+# Build output (Vite portal builds into web/app locally, web/portal for production)
 web/app/
 web/portal/
 dist/
 build/
 portal/dist-preview/
-portal/dist-vercel/
 *.tsbuildinfo
 
 # Environment / secrets — keep .env.example tracked
@@ -23,6 +22,9 @@ portal/dist-vercel/
 
 # Supabase CLI local cache (link state, version pins)
 supabase/.temp/
+
+# Cloudflare Wrangler local state (deploy cache)
+.wrangler/
 
 # Design references & generated source imagery (not used at runtime)
 dev/figma/
@@ -41,5 +43,4 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 *.swp
-.vercel
 .env*

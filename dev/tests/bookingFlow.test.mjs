@@ -30,34 +30,33 @@ const friday = "2026-12-04";
 const gate = (over = {}) => ({
   pkg: "starter",
   startDate: today,
-  address: "Goba, near Kimara Corner",
+  startTime: "10:00",
   today,
+  customLocation: false,
+  address: "",
   ...over,
 });
 
-test("the wizard keeps its three stages", () => {
-  assert.deepEqual(BOOKING_STEPS.map((s) => s.key), ["plan", "schedule", "review"]);
-  assert.equal(BOOKING_STEPS.length, 3);
+test("the wizard is two stages: plan & schedule, then payment & confirm", () => {
+  assert.deepEqual(BOOKING_STEPS.map((s) => s.key), ["plan", "confirm"]);
+  assert.equal(BOOKING_STEPS.length, 2);
 });
 
-test("step 0 needs a package", () => {
+test("step 0 needs a package, a valid future date and time", () => {
   assert.equal(canAdvance(0, gate({ pkg: null })), false);
   assert.equal(canAdvance(0, gate()), true);
-});
-
-test("step 1 needs a package, a non-past date and an address", () => {
-  assert.equal(canAdvance(1, gate({ pkg: null })), false);
-  assert.equal(canAdvance(1, gate({ startDate: "2026-11-27" })), false);
-  assert.equal(canAdvance(1, gate({ startDate: today })), true);
-  assert.equal(canAdvance(1, gate({ address: "  ab " })), false);
-  assert.equal(canAdvance(1, gate({ address: "abc" })), true);
+  assert.equal(canAdvance(0, gate({ startDate: "2026-11-27" })), false);
+  assert.equal(canAdvance(0, gate({ startDate: today })), true);
+  assert.equal(canAdvance(0, gate({ startTime: "" })), false);
+  assert.equal(canAdvance(0, gate({ startTime: "25:00" })), false);
+  assert.equal(canAdvance(0, gate({ startTime: "21:00" })), true);
 });
 
 test("weekend rentals may only start on a Friday", () => {
-  assert.equal(canAdvance(1, gate({ pkg: "weekend", startDate: "2026-11-28" })), false);
-  assert.equal(canAdvance(1, gate({ pkg: "weekend", startDate: "2026-12-01" })), false);
-  assert.equal(canAdvance(1, gate({ pkg: "weekend", startDate: friday })), true);
-  assert.equal(canAdvance(1, gate({ pkg: "night", startDate: "2026-11-28" })), true);
+  assert.equal(canAdvance(0, gate({ pkg: "weekend", startDate: "2026-11-28" })), false);
+  assert.equal(canAdvance(0, gate({ pkg: "weekend", startDate: "2026-12-01" })), false);
+  assert.equal(canAdvance(0, gate({ pkg: "weekend", startDate: friday })), true);
+  assert.equal(canAdvance(0, gate({ pkg: "night", startDate: "2026-11-28" })), true);
 });
 
 test("isFridayDate and nextFriday match the weekend rule", () => {
@@ -68,21 +67,24 @@ test("isFridayDate and nextFriday match the weekend rule", () => {
   assert.equal(nextFriday("2026-11-30"), friday);
 });
 
-test("step 2 is the review screen and unknown steps are closed", () => {
-  assert.equal(canAdvance(2, gate({ pkg: null })), true);
-  assert.equal(canAdvance(3, gate()), false);
+test("step 1 only asks for an address when the location is not the default", () => {
+  assert.equal(canAdvance(1, gate()), true, "saved address needs nothing");
+  assert.equal(canAdvance(1, gate({ address: "ab", customLocation: false })), true);
+  assert.equal(canAdvance(1, gate({ customLocation: true, address: "" })), false);
+  assert.equal(canAdvance(1, gate({ customLocation: true, address: "  ab " })), false);
+  assert.equal(canAdvance(1, gate({ customLocation: true, address: "abc" })), true);
+  assert.equal(canAdvance(2, gate()), false, "there is no third step");
   assert.equal(canAdvance(-1, gate()), false);
 });
 
 test("a pristine first step is not dirty", () => {
-  const clean = { pkg: null, idNumber: "", ecName: "", ecPhone: "" };
+  const clean = { pkg: null, customLocation: false, address: "" };
   assert.equal(isDraftDirty(clean), false);
 });
 
-test("any chosen plan or typed detail protects the draft", () => {
-  const clean = { pkg: null, idNumber: "", ecName: "", ecPhone: "" };
+test("any chosen plan or location change protects the draft", () => {
+  const clean = { pkg: null, customLocation: false, address: "" };
   assert.equal(isDraftDirty({ ...clean, pkg: "starter" }), true);
-  assert.equal(isDraftDirty({ ...clean, idNumber: "19900101-00001-00001-01" }), true);
-  assert.equal(isDraftDirty({ ...clean, ecName: "Neema" }), true);
-  assert.equal(isDraftDirty({ ...clean, ecPhone: "0712345678" }), true);
+  assert.equal(isDraftDirty({ ...clean, customLocation: true }), true);
+  assert.equal(isDraftDirty({ ...clean, address: "Goba, near Kimara Corner" }), true);
 });

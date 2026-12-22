@@ -4,7 +4,7 @@ Private production application for **Prime Games** (Dar es Salaam): PS5 console
 rentals with a public booking landing page, a customer account portal, and an
 admin operations console.
 
-> **Status:** production runs on **Vercel + Supabase** (https://prime-games-portal.vercel.app).
+> **Status:** production runs on **Cloudflare Pages + Supabase** (https://www.primegames.co.tz, apex `primegames.co.tz`).
 > Phases 1–6 complete. The legacy Qoder Sites deployment and its backend are
 > retired; the code for them has been removed from this repo. See
 > [Migration roadmap](#migration-roadmap).
@@ -13,15 +13,15 @@ admin operations console.
 
 - **Landing page** — vanilla HTML/CSS/JS (`web/`), EN/SW i18n, public booking form.
 - **Customer + Admin portal** — React 18 + TypeScript + Vite SPA (`portal/`),
-  HashRouter. On Vercel it builds with base `/portal/` into `web/portal/`; for
-  local/harness work it builds with base `/app/` into `web/app/`.
+  HashRouter. For production it builds with base `/portal/` into `web/portal/`;
+  for local/harness work it builds with base `/app/` into `web/app/`.
 - **Backend** — Supabase Edge Function `app`
   (`supabase/functions/app/`), called as
   `https://<project>.supabase.co/functions/v1/app?action=<name>`; server-side
   pricing and validation (client money values are never trusted).
 - **Data** — one Supabase project: Postgres (schema + RLS), Auth, Storage (private
   KYC bucket). `web/site-config.js` points the browser at the Supabase function
-  on Vercel and keeps same-origin paths for local harnesses.
+  on the production domain and keeps same-origin paths for local harnesses.
 
 ## Repository layout
 
@@ -29,7 +29,7 @@ admin operations console.
 .
 ├── portal/                 # React + TS + Vite customer/admin SPA
 │   ├── src/                # Components, pages, lib, config
-│   ├── vite.config.ts      # base /app/ -> ../web/app (override for Vercel)
+│   ├── vite.config.ts      # base /app/ -> ../web/app (production build overrides base to /portal/)
 │   └── .env.example        # Public frontend env template
 ├── supabase/
 │   ├── functions/app/      # Production Edge Function (handler + libs)
@@ -38,10 +38,11 @@ admin operations console.
 ├── dev/                    # Local harnesses, test suite, TOTP enrollment
 ├── web/                    # Static landing + built portal
 │   ├── index.html          # Landing (source)
-│   ├── aliases/            # /book, /admin, /admin/login, /reset-password (Vercel rewrites)
+│   ├── aliases/            # /book, /admin, /admin/login, /reset-password (rewritten via _redirects)
+│   ├── _redirects          # Hosting route rewrites for the alias pages
 │   ├── site-config.js      # Host-aware portal/API wiring
 │   ├── app/                # Local portal build (gitignored)
-│   └── portal/             # Vercel portal build (gitignored)
+│   └── portal/             # Production portal build (gitignored)
 ├── .gitignore
 └── README.md
 ```
@@ -82,14 +83,16 @@ npm run dev          # http://127.0.0.1:4175, proxies /functions -> 127.0.0.1:41
 cd portal
 npm install
 npm run build          # local/harness layout: tsc --noEmit, vite base /app/ -> web/app/
-npm run build:vercel   # production layout: vite base /portal/ -> web/portal/
+npm run build:prod     # production layout: vite base /portal/ -> web/portal/
 ```
 
-Vercel project settings (dashboard, since the project predates a `vercel.json`):
-build command `cd portal && npm ci && npm run build:vercel`, output directory
-`web`, and env `VITE_API_BASE=https://poaxanthiifatydqbnqq.supabase.co/functions/v1/app`.
-Routes `/book`, `/admin`, `/admin/login` are rewritten to `web/aliases/*.html`
-(see the aliases in the layout above).
+Cloudflare Pages serves the `web/` output directory. Build command
+`cd portal && npm ci && npm run build:prod`, with frontend env
+`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (see `portal/.env.example`) and
+`VITE_API_BASE=https://poaxanthiifatydqbnqq.supabase.co/functions/v1/app`.
+Routes `/book`, `/admin`, `/admin/login` and `/reset-password` are rewritten to
+`web/aliases/*.html` by `web/_redirects`. Direct upload from a built tree:
+`npx wrangler pages deploy web --project-name=prime-games --branch=main`.
 
 ## Environment variables
 
@@ -99,7 +102,7 @@ Routes `/book`, `/admin`, `/admin/login` are rewritten to `web/aliases/*.html`
 | --- | --- |
 | `VITE_SUPABASE_URL` | Public Supabase project URL |
 | `VITE_SUPABASE_ANON_KEY` | Public publishable/anon key (public by design; RLS enforces access) |
-| `VITE_API_BASE` | Absolute Edge Function URL on Vercel; relative for local harness |
+| `VITE_API_BASE` | Absolute Edge Function URL in production; relative for local harness |
 
 These are baked into the client build. **Never** put a `service_role` key in
 frontend env.
@@ -380,7 +383,7 @@ rate-limit trade-off.
 | 2 | GitHub source control & repository hygiene | Complete |
 | 3 | Supabase database consolidation | Complete |
 | 4 | Backend → Supabase Edge Functions | Complete |
-| 5 | Frontend integration & Vercel preparation | Complete |
+| 5 | Frontend integration & production hosting preparation | Complete |
 | 6 | Production cutover & validation | Complete |
 | 7 | Optional post-migration improvements | Pending (separate approval) |
 | 8 | Security & notification remediation (0028) | Local complete — production apply pending approval |

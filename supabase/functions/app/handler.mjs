@@ -21,6 +21,7 @@ import { mapBookings, mapConsoles, mapMaintenance, mapTransactions, mapIncidents
 import {
   resolveGuestCustomer, resolveMemberCustomer, getCustomerByAuth, getProfile,
   registerCustomer, requestGuestLink, approveLink, rejectLink, findGuestByPhone,
+  syncCustomerFromProfile, rentalProfileFrom,
 } from "./lib/customers.mjs";
 import { appendPayment, aggregateOutstanding, revenueStats } from "./lib/ledger.mjs";
 import { assignRental, activateRental, returnRental, settleLateFee, mapRentals } from "./lib/rentals.mjs";
@@ -67,44 +68,71 @@ async function handleCreateBooking(request, supabase, env) {
   if (!body) return bad();
   const packageKey = typeof body.package === "string" && Object.hasOwn(RATES, body.package) ? body.package : null;
   if (!packageKey) return bad();
-  const zoneKey = typeof body.zone === "string" && Object.hasOwn(ZONE_FEES, body.zone) ? body.zone : null;
-  if (!zoneKey) return bad();
   const days = Number(body.days);
   if (!Number.isInteger(days) || days < 1 || days > BOOKING_MAX_DAYS) return bad();
   if (packageKey === "weekend" && days !== 1) return bad();
 
-  const name = str(body.name, 2, 120);
-  const phone = normalizePhone(body.phone);
-  const address = str(body.address, 3, 200);
   const startDate = typeof body.start_date === "string" && DATE_RE.test(body.start_date)
     && !Number.isNaN(Date.parse(`${body.start_date}T00:00:00Z`))
     && body.start_date >= eatToday() ? body.start_date : null;
   const submittedTime = typeof body.start_time === "string" && TIME_RE.test(body.start_time) ? body.start_time : null;
   // Night rentals always run 21:00 -> 09:00; the server owns the start time.
   const startTime = packageKey === "night" ? NIGHT_START_TIME : submittedTime;
-  const idType = typeof body.id_type === "string" && ID_TYPES.includes(body.id_type) ? body.id_type : null;
-  const idNumber = str(body.id_number, 4, 64);
-  const ecName = str(body.ec_name, 2, 120);
-  const ecPhone = normalizePhone(body.ec_phone);
   const paymentMethod = typeof body.payment_method === "string" && PAYMENT_METHODS.includes(body.payment_method) ? body.payment_method : null;
-  if (!name || !phone || !address || !startDate || !startTime || !idType || !idNumber || !ecName || !ecPhone || !paymentMethod) return bad();
+  if (!startDate || !startTime || !paymentMethod) return bad();
   if (packageKey === "weekend" && weekdayOf(startDate) !== WEEKEND_START_WEEKDAY) return bad();
-  if (!ID_NUMBER_RE.test(idNumber)) return bad();
 
-  const price = priceBooking(packageKey, days, zoneKey);
   const rawNotes = typeof body.notes === "string" ? body.notes.trim().slice(0, 400) : "";
   const notes = rawNotes === "" ? null : rawNotes;
 
   // Resolve the permanent customer: member by auth_user_id, guest by normalized phone.
+  // Members book from the rental details saved on their profile (package,
+  // schedule, payment type and an optional one-off location only); guests
+  // still supply everything with the booking.
   const user = await currentUser(request);
   let customer;
-  try {
-    customer = user
-      ? await resolveMemberCustomer(supabase, user, { name, phone })
-      : await resolveGuestCustomer(supabase, { phone, name });
-  } catch {
-    return failed();
+  let details;
+  let zoneKey;
+  let address;
+  if (user) {
+    let rp;
+    try {
+      rp = rentalProfileFrom(await getProfile(supabase, user.sub));
+    } catch {
+      return failed();
+    }
+    if (!rp) return json({ error: "profile_incomplete" }, 409);
+    zoneKey = body.zone === undefined
+      ? rp.zoneKey
+      : (typeof body.zone === "string" && Object.hasOwn(ZONE_FEES, body.zone) ? body.zone : null);
+    address = body.address === undefined ? rp.address : str(body.address, 3, 200);
+    if (!zoneKey || !address) return bad();
+    details = { name: rp.name, phone: rp.phone, idType: rp.idType, idNumber: rp.idNumber, ecName: rp.ecName, ecPhone: rp.ecPhone };
+    try {
+      customer = await resolveMemberCustomer(supabase, user, { name: details.name, phone: details.phone });
+    } catch {
+      return failed();
+    }
+  } else {
+    zoneKey = typeof body.zone === "string" && Object.hasOwn(ZONE_FEES, body.zone) ? body.zone : null;
+    address = str(body.address, 3, 200);
+    const name = str(body.name, 2, 120);
+    const phone = normalizePhone(body.phone);
+    const idType = typeof body.id_type === "string" && ID_TYPES.includes(body.id_type) ? body.id_type : null;
+    const idNumber = str(body.id_number, 4, 64);
+    const ecName = str(body.ec_name, 2, 120);
+    const ecPhone = normalizePhone(body.ec_phone);
+    if (!zoneKey || !address || !name || !phone || !idType || !idNumber || !ecName || !ecPhone) return bad();
+    if (!ID_NUMBER_RE.test(idNumber)) return bad();
+    details = { name, phone, idType, idNumber, ecName, ecPhone };
+    try {
+      customer = await resolveGuestCustomer(supabase, { phone, name });
+    } catch {
+      return failed();
+    }
   }
+
+  const price = priceBooking(packageKey, days, zoneKey);
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const ref = makeRef();
@@ -118,10 +146,10 @@ async function handleCreateBooking(request, supabase, env) {
       days,
       start_date: startDate,
       start_time: startTime,
-      id_type: idType,
-      id_number: idNumber,
-      ec_name: ecName,
-      ec_phone: ecPhone,
+      id_type: details.idType,
+      id_number: details.idNumber,
+      ec_name: details.ecName,
+      ec_phone: details.ecPhone,
       payment_method: paymentMethod,
       rental_amount: price.rental,
       discount: price.discount,
@@ -263,14 +291,22 @@ async function handleAuthMe(request, supabase) {
   const customer = await getCustomerByAuth(supabase, user.sub);
   const profile = await getProfile(supabase, user.sub);
   const { data: links } = await supabase.from("customer_links").select("*").eq("auth_user_id", user.sub).eq("status", "pending");
-  // Returning the last booking's ID lets verified customers skip re-typing it.
+  // The profile's saved rental ID wins; legacy members fall back to the last
+  // booking's ID so returning customers still skip retyping it.
   let idDefaults = null;
   let identityIds = [];
+  const profileIdType = typeof profile?.id_type === "string" && ID_TYPES.includes(profile.id_type) ? profile.id_type : null;
+  const profileIdNumber = typeof profile?.id_number === "string" && profile.id_number.trim().length >= 4 ? profile.id_number.trim() : null;
+  if (profileIdType && profileIdNumber) {
+    idDefaults = { id_type: profileIdType, id_number: profileIdNumber };
+  }
   if (customer) {
     identityIds = await identityGroup(supabase, customer.id);
-    const { data: last } = await supabase.from("bookings").select("id_type,id_number")
-      .in("customer_id", identityIds).order("created_at", { ascending: false }).limit(1);
-    if (Array.isArray(last) && last[0]) idDefaults = { id_type: last[0].id_type, id_number: last[0].id_number };
+    if (!idDefaults) {
+      const { data: last } = await supabase.from("bookings").select("id_type,id_number")
+        .in("customer_id", identityIds).order("created_at", { ascending: false }).limit(1);
+      if (Array.isArray(last) && last[0]) idDefaults = { id_type: last[0].id_type, id_number: last[0].id_number };
+    }
   }
   return json({
     ok: true,
@@ -292,6 +328,52 @@ async function handleRegisterCustomer(request, supabase) {
   } catch {
     return failed();
   }
+}
+
+// Saves the member's rental profile: contact details, default delivery
+// location, government ID and emergency contact. Bookings then only need the
+// package, schedule, payment type and an optional non-default location.
+async function handleUpdateRentalProfile(request, supabase) {
+  const user = await currentUser(request);
+  if (!user) return json({ error: "unauthorized" }, 401);
+  const body = await readJsonBody(request);
+  if (!body) return bad();
+  const name = str(body.full_name, 2, 120);
+  const phone = normalizePhone(body.phone);
+  const address = str(body.address, 3, 200);
+  const zoneKey = typeof body.zone === "string" && Object.hasOwn(ZONE_FEES, body.zone) ? body.zone : null;
+  const idType = typeof body.id_type === "string" && ID_TYPES.includes(body.id_type) ? body.id_type : null;
+  const idNumber = str(body.id_number, 4, 64);
+  const ecName = str(body.ec_name, 2, 120);
+  const ecPhone = normalizePhone(body.ec_phone);
+  if (!name || !phone || !address || !zoneKey || !idType || !idNumber || !ecName || !ecPhone) return bad();
+  if (!ID_NUMBER_RE.test(idNumber)) return bad();
+  const patch = {
+    full_name: name,
+    phone,
+    address,
+    zone_key: zoneKey,
+    id_type: idType,
+    id_number: idNumber,
+    ec_name: ecName,
+    ec_phone: ecPhone,
+  };
+  let saved;
+  try {
+    const { data, error } = await supabase.from("profiles").update(patch).eq("id", user.sub).select("*").maybeSingle();
+    if (error) return failed();
+    saved = data;
+  } catch {
+    return failed();
+  }
+  if (!saved) return json({ error: "profile_not_found" }, 404);
+  try {
+    const existing = await getCustomerByAuth(supabase, user.sub);
+    if (existing) await syncCustomerFromProfile(supabase, existing, saved);
+  } catch {
+    // The profile is already saved; a failed contact sync is retried by the next booking.
+  }
+  return json({ ok: true, profile: saved });
 }
 
 async function handleMyRentals(request, supabase) {
@@ -1860,6 +1942,7 @@ const CUSTOMER_POST = {
   booking_payment_complete: handleBookingPaymentComplete,
   track_booking: handleTrackBooking,
   register_customer: handleRegisterCustomer,
+  update_rental_profile: handleUpdateRentalProfile,
   link_guest: handleLinkGuest,
   otp_start: handleOtpStart,
   otp_verify: handleOtpVerify,

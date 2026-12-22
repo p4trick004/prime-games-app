@@ -1,4 +1,4 @@
-// Dev-only static preview of the integrated Vercel layout. Serves an assembled
+// Dev-only static preview of the integrated production layout. Serves an assembled
 // site directory and proxies API/auth/storage to the local harness (4174), so
 // the full public-site + portal journey is testable with zero production writes.
 // Usage: node dev/preview-server.mjs <site-dir> [port]

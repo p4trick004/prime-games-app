@@ -11,6 +11,11 @@ export interface Profile {
   email: string | null;
   phone: string | null;
   address: string | null;
+  zone_key: string | null;
+  id_type: string | null;
+  id_number: string | null;
+  ec_name: string | null;
+  ec_phone: string | null;
   tier: "standard" | "premium";
   kyc_status: "none" | "pending" | "verified";
   kyc_id_type: string | null;
@@ -88,6 +93,11 @@ export function demoSignIn(email: string, password: string): { error: string | n
     email,
     phone: "0712345678",
     address: "Sinza, Dar es Salaam",
+    zone_key: "sinza",
+    id_type: "nida",
+    id_number: "19900104-00001-00001-01",
+    ec_name: "Demo Contact",
+    ec_phone: "0712345679",
     tier: "premium",
     kyc_status: "verified",
     kyc_id_type: "nida",

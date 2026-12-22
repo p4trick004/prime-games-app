@@ -23,7 +23,7 @@ const RETURN_B = at(5, 12);
 
 const ALL_ACTIONS = [
   "my_bookings", "auth_me", "my_rentals", "my_payments",
-  "create_booking", "booking_payment_complete", "track_booking", "register_customer", "link_guest", "otp_start", "otp_verify", "claim_guest_history", "nextsms_webhook", "kyc_submit", "kyc_upload_url", "kyc_register",
+  "create_booking", "booking_payment_complete", "track_booking", "register_customer", "update_rental_profile", "link_guest", "otp_start", "otp_verify", "claim_guest_history", "nextsms_webhook", "kyc_submit", "kyc_upload_url", "kyc_register",
   "admin_login",
   "admin_bookings", "admin_stats", "admin_customers", "admin_credit_events", "admin_links",
   "admin_rentals", "admin_consoles", "admin_console_location", "admin_console_detail", "admin_maintenance", "admin_transactions",
@@ -36,7 +36,7 @@ const ALL_ACTIONS = [
   "admin_refund", "admin_incident_create", "admin_incident_update", "admin_kyc_verify",
 ];
 
-test("full lifecycle covers all 55 actions", async () => {
+test("full lifecycle covers all 56 actions", async () => {
   const ctx = setup();
   resetJwksCache();
   const covered = new Set();
@@ -68,7 +68,26 @@ test("full lifecycle covers all 55 actions", async () => {
   const memberCustomerId = reg.customer.id;
   const me = await hit("auth_me", { customer: t1 });
   assert.equal(me.customer.id, memberCustomerId);
-  const memberBooking = await post("create_booking", guestBookingBody({ phone: "0700000001", name: "Member One" }), { customer: t1 });
+  // The profile-first flow: a member without a complete rental profile cannot book,
+  // and once saved a booking only needs the package, schedule and payment type.
+  const incomplete = await call(ctx, "create_booking", { method: "POST", body: guestBookingBody(), customer: t1 });
+  assert.equal(incomplete.status, 409);
+  assert.equal(incomplete.body.error, "profile_incomplete");
+  const savedProfile = await post("update_rental_profile", {
+    full_name: "Member One", phone: "0700000001", zone: "goba", address: "Test address 1",
+    id_type: "nida", id_number: "12345678", ec_name: "Emergency Contact", ec_phone: "0712345679",
+  }, { customer: t1 });
+  assert.equal(savedProfile.profile.zone_key, "goba");
+  const base = guestBookingBody();
+  const memberBooking = await post("create_booking", {
+    package: base.package, days: base.days, start_date: base.start_date, start_time: base.start_time, payment_method: base.payment_method,
+  }, { customer: t1 });
+  assert.equal(memberBooking.booking.total, 31000);
+  const memberBookingRow = ctx.supabase._tables.bookings.find((b) => b.id === memberBooking.booking.id);
+  assert.equal(memberBookingRow.zone_key, "goba");
+  assert.equal(memberBookingRow.address, "Test address 1");
+  assert.equal(memberBookingRow.id_number, "12345678");
+  assert.equal(memberBookingRow.ec_name, "Emergency Contact");
   const mine = await hit("my_bookings", { customer: t1 });
   assert.equal(mine.items.length, 1);
   const claimed = await hit("booking_payment_complete", { method: "POST", body: { ref: memberBooking.booking.ref, phone: "0700000001" } });
@@ -328,7 +347,7 @@ test("full lifecycle covers all 55 actions", async () => {
   covered.add("nextsms_webhook");
 
   assert.deepEqual([...covered].sort(), [...ALL_ACTIONS].sort(), "every router action must be exercised");
-  assert.equal(covered.size, 55);
+  assert.equal(covered.size, 56);
 });
 
 test("create_booking rejects invalid input", async () => {
