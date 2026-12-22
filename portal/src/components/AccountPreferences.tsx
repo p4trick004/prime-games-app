@@ -28,7 +28,7 @@ export function PersonalInfoCard() {
       <div style={{ marginTop: 14 }}>
         <label className="field"><span>Full name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
         <div className="field-row">
-          <label className="field"><span>Phone (WhatsApp)</span><input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" /></label>
+          <label className="field"><span>Phone (SMS)</span><input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" /></label>
           <label className="field"><span>Email</span><input value={session?.user.email ?? ""} disabled /></label>
         </div>
         <label className="field"><span>Default delivery address</span><input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Zone + street / landmark" /></label>
@@ -54,7 +54,7 @@ export function NotificationsCard() {
           />
           <span className="track" />
         </label>
-        <span style={{ fontSize: ".9rem" }}>SMS / WhatsApp confirmations for booking updates</span>
+        <span style={{ fontSize: ".9rem" }}>SMS confirmations for booking updates</span>
       </div>
     </div>
   );

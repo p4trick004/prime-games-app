@@ -1,5 +1,5 @@
 // One-time codes: CSPRNG generation and keyed SHA-256 digest at rest.
-// The plaintext code exists only in memory between generation and the WhatsApp
+// The plaintext code exists only in memory between generation and the SMS
 // send call; it is never stored, returned to the browser, or logged.
 
 const OTP_DIGITS = 6;

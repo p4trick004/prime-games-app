@@ -1,4 +1,4 @@
-// Phase 5 identity: WhatsApp OTP correctness and non-destructive linking
+// Phase 5 identity: SMS OTP correctness and non-destructive linking
 // (Flow A guest booking -> member account, Flow B register -> historical link).
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -29,9 +29,9 @@ async function seedGuest(ctx, { phone = PHONE_E164, name = "Guest History", tier
 }
 
 async function startOtp(ctx, token, phone = PHONE) {
-  const before = jwks.whatsapp.length;
+  const before = jwks.nextsms.length;
   const res = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone } });
-  const msg = jwks.whatsapp.slice(before).find((m) => m.to === PHONE_E164 || m.to === phone);
+  const msg = jwks.nextsms.slice(before).find((m) => m.to === PHONE_E164 || m.to === phone);
   return { res, code: msg?.code ?? null };
 }
 
@@ -47,7 +47,7 @@ async function claim(ctx, token, verificationId, phone = PHONE) {
 async function fullVerify(ctx, token, phone = PHONE) {
   const { res, code } = await startOtp(ctx, token, phone);
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.ok(code, "the OTP reached the WhatsApp provider");
+  assert.ok(code, "the OTP reached the NextSMS provider");
   const v = await verify(ctx, token, code, phone);
   if (v.status !== 200) return v;
   return claim(ctx, token, v.body.verification_id, phone);
@@ -497,26 +497,331 @@ test("admin tier authority: only standard and premium can be assigned", async ()
   assert.equal(toBasic.body.error, "tier_change_not_allowed");
 });
 
+test("two-phase claim without a member: invalid verification IDs never attach guests", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  const guestId = await seedGuest(ctx);
+  const booking = await seed(ctx, "bookings", bookingFields(guestId, { status: "completed" }));
+  const token = await mintToken({ sub: userId });
+
+  // Malformed IDs are rejected before any database work.
+  const malformed = await claim(ctx, token, "not-a-uuid");
+  assert.equal(malformed.status, 400);
+  assert.equal(malformed.body.error, "invalid_input");
+
+  // Random valid-format IDs fail before any guest attachment (the old code
+  // attached the oldest guest here and only then failed the OTP check).
+  const random = await claim(ctx, token, crypto.randomUUID());
+  assert.equal(random.status, 409);
+  assert.equal(random.body.error, "verification_invalid");
+
+  // Expired and unrelated verifications behave the same.
+  const { code } = await startOtp(ctx, token);
+  const preview = await verify(ctx, token, code);
+  assert.equal(preview.status, 200);
+  const row = ctx.supabase._tables.phone_verifications.find((v) => v.id === preview.body.verification_id);
+  row.verified_at = new Date(Date.now() - 20 * 60000).toISOString();
+  const expired = await claim(ctx, token, preview.body.verification_id);
+  assert.equal(expired.status, 409);
+  assert.equal(expired.body.error, "verification_invalid");
+
+  const ownerId = crypto.randomUUID();
+  await seedMember(ctx, { userId: ownerId, name: "Owner" });
+  const customersBefore = ctx.supabase._tables.customers.length;
+  // The first OTP consumed the per-phone cooldown window.
+  ctx.supabase._tables.otp_events.find((e) => e.event === "requested").created_at =
+    new Date(Date.now() - 10 * 60000).toISOString();
+  const ownerToken = await mintToken({ sub: ownerId });
+  const { code: ownerCode } = await startOtp(ctx, ownerToken);
+  const ownerPreview = await verify(ctx, ownerToken, ownerCode);
+  assert.equal(ownerPreview.status, 200);
+  const stolen = await claim(ctx, token, ownerPreview.body.verification_id);
+  assert.equal(stolen.status, 409);
+  assert.equal(stolen.body.error, "verification_invalid");
+
+  const guest = ctx.supabase._tables.customers.find((c) => c.id === guestId);
+  assert.equal(guest.auth_user_id, null, "the guest is never attached");
+  assert.equal(ctx.supabase._tables.customers.length, customersBefore, "only the seeded owner is a member");
+  assert.equal(ctx.supabase._tables.customers.some((c) => c.auth_user_id === userId), false, "no member is materialised for the attacker");
+  assert.equal(linkedRows(ctx, userId).length, 0);
+  assert.equal(ctx.supabase._tables.bookings.find((b) => b.id === booking.id).customer_id, guestId);
+  const mine = await call(ctx, "my_bookings", { customer: token });
+  assert.equal(mine.body.items.length, 0);
+});
+
+test("Flow B without a member: a valid claim promotes the oldest guest, never duplicates it", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  const oldestId = await seedGuest(ctx, { name: "Flow B Guest" });
+  const newestId = await seedGuest(ctx, { name: "Flow B Guest" });
+  const base = Date.now() - 2 * 3600000;
+  ctx.supabase._tables.customers.find((c) => c.id === oldestId).created_at = new Date(base).toISOString();
+  ctx.supabase._tables.customers.find((c) => c.id === newestId).created_at = new Date(base + 3600000).toISOString();
+  const booking = await seed(ctx, "bookings", bookingFields(oldestId, { status: "completed" }));
+  const token = await mintToken({ sub: userId });
+  const customersBefore = ctx.supabase._tables.customers.length;
+
+  const res = await fullVerify(ctx, token);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.customer_id, oldestId, "the oldest guest becomes the member");
+  assert.equal(ctx.supabase._tables.customers.length, customersBefore, "no duplicate identity");
+  const oldest = ctx.supabase._tables.customers.find((c) => c.id === oldestId);
+  assert.equal(oldest.auth_user_id, userId);
+  assert.equal(oldest.customer_tier, "standard");
+  assert.ok(oldest.phone_verified_at);
+  assert.deepEqual(res.body.linked_customer_ids, [newestId], "the younger same-name guest is linked");
+
+  const mine = await call(ctx, "my_bookings", { customer: token });
+  assert.ok(mine.body.items.some((b) => b.id === booking.id));
+});
+
+test("claim without member or guests materialises exactly one verified member", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  const token = await mintToken({ sub: userId });
+  await seed(ctx, "profiles", { id: userId, full_name: "New Member", phone: PHONE_E164, email: null, tier: "standard" });
+
+  const res = await fullVerify(ctx, token);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const member = ctx.supabase._tables.customers.find((c) => c.auth_user_id === userId);
+  assert.ok(member, "a member row is created");
+  assert.equal(member.full_name, "New Member");
+  assert.equal(member.phone, PHONE_E164);
+  assert.equal(member.customer_tier, "standard");
+  assert.ok(member.phone_verified_at);
+  assert.equal(ctx.supabase._tables.customers.filter((c) => c.phone === PHONE_E164).length, 1);
+  assert.deepEqual(res.body.linked_customer_ids, []);
+
+  const me = await call(ctx, "auth_me", { customer: token });
+  assert.equal(me.body.phone_verified, true);
+});
+
+test("replaying a claimed verification attaches nothing newly inserted", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  const guestId = await seedGuest(ctx);
+  const token = await mintToken({ sub: userId });
+  const { code } = await startOtp(ctx, token);
+  const preview = await verify(ctx, token, code);
+  assert.equal(preview.status, 200);
+
+  assert.equal((await claim(ctx, token, preview.body.verification_id)).status, 200);
+  const lateGuestId = await seedGuest(ctx);
+  const replay = await claim(ctx, token, preview.body.verification_id);
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.deepEqual(replay.body.linked_customer_ids, [guestId], "the read-only replay reports the original result");
+  const lateGuest = ctx.supabase._tables.customers.find((c) => c.id === lateGuestId);
+  assert.equal(lateGuest.auth_user_id, null, "a guest created after the claim is not attached by replay");
+  assert.equal(linkedRows(ctx, userId).length, 1);
+});
+
+test("two users verifying one phone: one claim succeeds, the other conflicts", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userA = crypto.randomUUID();
+  const userB = crypto.randomUUID();
+  const guestId = await seedGuest(ctx);
+  const tokenA = await mintToken({ sub: userA });
+  const tokenB = await mintToken({ sub: userB });
+
+  const first = await fullVerify(ctx, tokenA);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(ctx.supabase._tables.customers.find((c) => c.id === guestId).auth_user_id, userA);
+
+  // User A's send owns the per-phone cooldown slot; backdate it so user B can start.
+  for (const e of ctx.supabase._tables.otp_events.filter((e) => ["requested", "resent"].includes(e.event))) {
+    e.created_at = new Date(Date.now() - 10 * 60000).toISOString();
+  }
+  const second = await fullVerify(ctx, tokenB);
+  assert.equal(second.status, 409);
+  assert.equal(second.body.error, "phone_already_verified");
+  assert.equal(linkedRows(ctx, userB).length, 0);
+  assert.equal(ctx.supabase._tables.customers.find((c) => c.id === guestId).auth_user_id, userA, "ownership never moves");
+  assert.equal(ctx.supabase._tables.customers.filter((c) => c.auth_user_id === userB).length, 0, "the loser is never materialised");
+});
+
+test("OTP: a definitive provider rejection consumes the code and releases quota", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const token = await mintToken({ sub: userId });
+  const priorFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === "https://messaging-service.co.tz/api/sms/v2/text/single") {
+      return Response.json({ success: false, message: "rejected" }, { status: 400 });
+    }
+    return priorFetch(input, init);
+  };
+  let res;
+  try {
+    res = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone: PHONE } });
+  } finally {
+    globalThis.fetch = priorFetch;
+  }
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error, "sms_send_failed");
+
+  const verification = ctx.supabase._tables.phone_verifications.find((v) => v.phone === PHONE_E164);
+  assert.ok(verification.consumed_at, "the failed code cannot be used");
+  const failed = ctx.supabase._tables.otp_events.filter((e) => e.event === "send_failed");
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].verification_id, verification.id, "the audit event is linked to its verification");
+  const requested = ctx.supabase._tables.otp_events.find((e) => e.event === "requested" && e.verification_id === verification.id);
+  assert.ok(requested.quota_released_at, "definitive rejection releases the quota slot");
+
+  const retry = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone: PHONE } });
+  assert.equal(retry.status, 200, JSON.stringify(retry.body));
+});
+
+test("OTP: an uncertain provider outcome consumes the code but keeps abuse limits", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const token = await mintToken({ sub: userId });
+  const priorFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === "https://messaging-service.co.tz/api/sms/v2/text/single") {
+      throw new TypeError("provider unreachable");
+    }
+    return priorFetch(input, init);
+  };
+  let res;
+  try {
+    res = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone: PHONE } });
+  } finally {
+    globalThis.fetch = priorFetch;
+  }
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error, "sms_send_failed");
+
+  const verification = ctx.supabase._tables.phone_verifications.find((v) => v.phone === PHONE_E164);
+  assert.ok(verification.consumed_at, "the code is still burned");
+  const requested = ctx.supabase._tables.otp_events.find((e) => e.event === "requested" && e.verification_id === verification.id);
+  assert.equal(requested.quota_released_at ?? null, null, "uncertain outcomes never release quota");
+  assert.equal(ctx.supabase._tables.otp_events.filter((e) => e.event === "send_failed").length, 1);
+
+  const retry = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone: PHONE } });
+  assert.equal(retry.status, 429);
+  assert.equal(retry.body.error, "otp_cooldown", "the uncertain send still counts toward cooldown");
+});
+
+test("OTP: a failed cleanup reports a server error and leaves no partial audit", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const token = await mintToken({ sub: userId });
+  const priorFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === "https://messaging-service.co.tz/api/sms/v2/text/single") {
+      throw new TypeError("provider unreachable");
+    }
+    return priorFetch(input, init);
+  };
+  ctx.supabase._failNextRpc("fail_phone_verification");
+  let res;
+  try {
+    res = await call(ctx, "otp_start", { method: "POST", customer: token, body: { phone: PHONE } });
+  } finally {
+    globalThis.fetch = priorFetch;
+  }
+  assert.equal(res.status, 503);
+  assert.equal(res.body.error, "database_request_failed");
+  const verification = ctx.supabase._tables.phone_verifications.find((v) => v.phone === PHONE_E164);
+  assert.ok(verification, "the row still exists after a failed cleanup");
+  assert.equal(verification.consumed_at ?? null, null, "cleanup rolled back atomically");
+  assert.equal(ctx.supabase._tables.otp_events.filter((e) => e.event === "send_failed").length, 0);
+});
+
+test("OTP cleanup: wrong owner, verified rows and repeats cannot release quota twice", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  await seedMember(ctx, { userId });
+  const token = await mintToken({ sub: userId });
+  const { res } = await startOtp(ctx, token);
+  assert.equal(res.status, 200);
+  const verificationId = ctx.supabase._tables.phone_verifications.find((v) => v.phone === PHONE_E164).id;
+
+  const wrongOwner = await ctx.supabase.rpc("fail_phone_verification", {
+    p_verification_id: verificationId, p_auth_user_id: crypto.randomUUID(),
+    p_detail: "x", p_definitive_rejection: true,
+  });
+  assert.equal(wrongOwner.error.message, "unauthorized");
+  // The failed call rolled back; the row object is replaced, so refetch it.
+  assert.equal(ctx.supabase._tables.phone_verifications.find((v) => v.id === verificationId).consumed_at ?? null, null);
+
+  const first = await ctx.supabase.rpc("fail_phone_verification", {
+    p_verification_id: verificationId, p_auth_user_id: userId,
+    p_detail: "x", p_definitive_rejection: true,
+  });
+  assert.equal(first.error, null);
+  assert.ok(ctx.supabase._tables.phone_verifications.find((v) => v.id === verificationId).consumed_at);
+  const requested = ctx.supabase._tables.otp_events.find((e) => e.event === "requested" && e.verification_id === verificationId);
+  assert.ok(requested.quota_released_at);
+
+  const repeat = await ctx.supabase.rpc("fail_phone_verification", {
+    p_verification_id: verificationId, p_auth_user_id: userId,
+    p_detail: "x", p_definitive_rejection: true,
+  });
+  assert.equal(repeat.error, null);
+  assert.equal(repeat.data.status, "already_failed");
+  assert.equal(ctx.supabase._tables.otp_events.filter((e) => e.event === "send_failed").length, 1, "no duplicate audit events");
+
+  // A verified row can never be cleaned up as failed.
+  const userId2 = crypto.randomUUID();
+  await seedMember(ctx, { userId: userId2 });
+  const token2 = await mintToken({ sub: userId2 });
+  const { res: res2, code } = await startOtp(ctx, token2);
+  assert.equal(res2.status, 200);
+  assert.equal((await verify(ctx, token2, code)).status, 200);
+  const verifiedRow = ctx.supabase._tables.phone_verifications.find((v) => v.verified_at);
+  const verified = await ctx.supabase.rpc("fail_phone_verification", {
+    p_verification_id: verifiedRow.id, p_auth_user_id: userId2, p_detail: "x", p_definitive_rejection: true,
+  });
+  assert.equal(verified.error.message, "verification_already_verified");
+});
+
+test("the generic link_customer_auth RPC no longer accepts an OTP shortcut", async () => {
+  const ctx = setup(); resetJwksCache();
+  const userId = crypto.randomUUID();
+  const guestId = await seedGuest(ctx);
+  const out = await ctx.supabase.rpc("link_customer_auth", {
+    p_customer_id: guestId, p_auth_user_id: userId, p_method: "otp", p_evidence: "otp:fake",
+  });
+  assert.equal(out.error.message, "unverified_link_method");
+  const guest = ctx.supabase._tables.customers.find((c) => c.id === guestId);
+  assert.equal(guest.auth_user_id, null);
+  assert.equal(linkedRows(ctx, userId).length, 0);
+});
+
 test("Scenario A: a guest booking on a registered number sends the account-holder notice", async () => {
   const ctx = setup(); resetJwksCache();
   const userId = crypto.randomUUID();
   await seedMember(ctx, { userId, phone: PHONE_E164, name: "Registered Owner" });
-  const before = jwks.whatsapp.length;
+  const before = jwks.nextsms.length;
   const booking = await call(ctx, "create_booking", { method: "POST", body: guestBookingBody({ phone: PHONE }) });
   assert.equal(booking.status, 200, JSON.stringify(booking.body));
 
-  const notices = jwks.whatsapp.slice(before).filter((m) => m.to === PHONE_E164);
+  const notices = ctx.supabase._tables.notification_events.filter((e) => e.kind === "account_notice");
   assert.equal(notices.length, 1);
-  assert.equal(notices[0].template, "primegames_booking_notice");
-  assert.equal(notices[0].code, null, "the notice carries no codes or booking details");
+  assert.equal(notices[0].phone, PHONE_E164);
+  assert.equal(notices[0].status, "pending");
+  assert.equal(jwks.nextsms.length, before, "nothing is sent until the dispatcher runs");
+
+  const sent = await call(ctx, "dispatch_notifications", {
+    method: "POST", headers: { authorization: "Bearer test-service-role-key" }, body: {},
+  });
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  const notice = jwks.nextsms.slice(before).find((m) => m.to === PHONE_E164);
+  assert.ok(notice, "the registered owner receives the notice");
+  assert.match(notice.text, /guest booking/);
+  assert.equal(notice.text.includes(booking.body.booking.ref), false, "the notice carries no booking details");
+  assert.equal(notice.code, null, "the notice carries no codes or booking details");
   const stored = ctx.supabase._tables.bookings.find((b) => b.ref === booking.body.booking.ref);
   assert.equal(stored.customer_id !== userId, true, "the booking still belongs to the guest record");
 
   // A plain guest number without an account gets no notice.
-  const beforeGuest = jwks.whatsapp.length;
   const guest = await call(ctx, "create_booking", { method: "POST", body: guestBookingBody({ phone: "0713000999", name: "No Account" }) });
   assert.equal(guest.status, 200, JSON.stringify(guest.body));
-  assert.equal(jwks.whatsapp.slice(beforeGuest).filter((m) => m.to === "255713000999").length, 0);
+  assert.equal(ctx.supabase._tables.notification_events.filter((e) => e.kind === "account_notice").length, 1);
 });
 
 test("unauthenticated callers are blocked and OTPs are never returned or stored raw", async () => {
@@ -535,9 +840,4 @@ test("unauthenticated callers are blocked and OTPs are never returned or stored 
   assert.notEqual(row.otp_hash, code);
   assert.equal(row.otp_hash.length, 64, "only a SHA-256 digest is stored");
 
-  const hook = await call(ctx, "whatsapp_webhook", {
-    origin: null,
-    params: { "hub.mode": "subscribe", "hub.verify_token": "test-webhook-token", "hub.challenge": "challenge-ok" },
-  });
-  assert.equal(hook.status, 200);
 });

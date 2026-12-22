@@ -13,10 +13,10 @@ import { MyRecords } from "./MyRecords";
 
 const OTP_ERROR_TEXT: Record<string, string> = {
   invalid_phone: "Enter a valid Tanzanian mobile number (07XX XXX XXX).",
-  invalid_input: "Enter the 6-digit code from WhatsApp.",
+  invalid_input: "Enter the 6-digit code from SMS.",
   otp_not_configured: "Phone verification isn't enabled yet — contact support.",
-  whatsapp_not_configured: "WhatsApp delivery isn't configured yet — contact support.",
-  whatsapp_send_failed: "We couldn't send the WhatsApp code. Try again shortly.",
+  sms_not_configured: "SMS delivery isn't configured yet — contact support.",
+  sms_send_failed: "We couldn't send the SMS code. Try again shortly.",
   otp_cooldown: "Please wait a minute before requesting another code.",
   otp_rate_limited: "Too many code requests for this number — try again in an hour.",
   otp_not_found: "No active code for this number — request a new one.",
@@ -84,7 +84,7 @@ export function Settings() {
       });
       setOtpSent(true);
       setOtpCode("");
-      setOtpMsg(`Code sent to ${cleanPhone(otpPhone)} on WhatsApp. It expires in ${Math.max(1, Math.round(res.expires_in / 60))} minutes.`);
+      setOtpMsg(`Code sent to ${cleanPhone(otpPhone)} by SMS. It expires in ${Math.max(1, Math.round(res.expires_in / 60))} minutes.`);
       setResendAt(Date.now() + 60000);
     } catch (e) {
       setOtpErr(otpErrorText(e));
@@ -303,7 +303,7 @@ export function Settings() {
                   </label>
                 </div>
                 {profile?.kyc_status === "pending" ? (
-                  <p style={{ color: "var(--gold)", fontSize: ".85rem", margin: 0 }}>We're reviewing your ID — we'll confirm on WhatsApp within a day.</p>
+                  <p style={{ color: "var(--gold)", fontSize: ".85rem", margin: 0 }}>We're reviewing your ID — we'll confirm by SMS within a day.</p>
                 ) : (
                   <button className="btn btn-primary btn-sm" type="button" disabled={kycBusy} onClick={() => void submitKyc()}>
                     {kycBusy ? "Submitting…" : "Submit for verification"}
@@ -336,7 +336,7 @@ export function Settings() {
               {phoneVerified ? <Badge tone="green">VERIFIED</Badge> : <Badge tone="gray">NOT VERIFIED</Badge>}
             </h3>
             <p style={{ color: "var(--dim)", fontSize: ".88rem" }}>
-              Confirm your number on WhatsApp. Verified ownership attaches eligible guest bookings to this account —
+              Confirm your number by SMS. Verified ownership attaches eligible guest bookings to this account —
               no records are moved, merged or deleted.
             </p>
             {phoneVerified ? (
@@ -371,7 +371,7 @@ export function Settings() {
             ) : otpSent ? (
               <>
                 <label className="field">
-                  <span>6-digit code from WhatsApp</span>
+                  <span>6-digit code from SMS</span>
                   <input
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -399,7 +399,7 @@ export function Settings() {
                 <input style={{ flex: 1, minWidth: 180 }} value={otpPhone} onChange={(e) => setOtpPhone(e.target.value)}
                   placeholder="07XX XXX XXX" inputMode="tel" autoComplete="tel" />
                 <button className="btn btn-primary btn-sm" type="button" disabled={otpBusy || cooldown > 0} onClick={() => void sendOtp()}>
-                  {otpBusy ? "Sending…" : cooldown > 0 ? `Retry in ${cooldown}s` : "Send WhatsApp code"}
+                  {otpBusy ? "Sending…" : cooldown > 0 ? `Retry in ${cooldown}s` : "Send SMS code"}
                 </button>
               </div>
             )}

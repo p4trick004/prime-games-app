@@ -208,7 +208,7 @@ export function Register() {
           <label className="field"><span>Email address</span>
             <input type="email" required autoComplete="email" value={form.email} onChange={set("email")} placeholder="you@example.com" />
           </label>
-          <label className="field"><span>Phone (WhatsApp)</span>
+          <label className="field"><span>Phone (SMS)</span>
             <input type="tel" required inputMode="tel" autoComplete="tel" value={form.phone} onChange={set("phone")} placeholder="07XX XXX XXX" />
           </label>
           <PasswordField label="Password" value={form.password} onChange={(v) => setForm({ ...form, password: v })} autoComplete="new-password" placeholder="At least 6 characters" minLength={6} />

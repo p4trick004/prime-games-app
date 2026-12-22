@@ -9,6 +9,8 @@ import {
 import { Badge, Timer } from "../../components/ui";
 import { Field, Modal, pingAlerts, useAsync, useToast } from "../../components/admin/AdminUi";
 import { SettleLateFeeModal, type LateFeeTarget } from "../../components/admin/SettleLateFeeModal";
+import { ApproveExtensionModal, DeclineExtensionModal, TrackerModal } from "../../components/admin/ExtensionModals";
+import { NOTIFICATION_KIND_LABEL, NOTIFICATION_STATUS_TONE } from "../../lib/extensions";
 import { fmtTZS, returnDateTime, toDateTimeInput } from "../../lib/format";
 
 const TABS: ("all" | BookingStatus)[] = ["all", "pending", "confirmed", "delivered", "completed", "cancelled"];
@@ -196,6 +198,11 @@ function lateFeePreview(dueIso: string | null, at: number): number {
   return Math.floor((at - due) / 3600000) * LATE_FEE_PER_HOUR;
 }
 
+function extensionActionable(rental: Rental): boolean {
+  return Boolean(rental.extension_request && rental.status === "active"
+    && Date.parse(rental.extension_request.current_due_at) > Date.now());
+}
+
 function returnError(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.message === "rental_not_active") return "This rental is already closed — nothing to change.";
@@ -314,6 +321,9 @@ export function AdminBookings() {
   const [activateFor, setActivateFor] = useState<Booking | null>(null);
   const [returnFor, setReturnFor] = useState<ReturnTarget | null>(null);
   const [settleFor, setSettleFor] = useState<LateFeeTarget | null>(null);
+  const [approveFor, setApproveFor] = useState<Rental | null>(null);
+  const [declineFor, setDeclineFor] = useState<Rental | null>(null);
+  const [trackFor, setTrackFor] = useState<Rental | null>(null);
   const [offset, setOffset] = useState(0);
   const [pages, setPages] = useState<Booking[][]>([]);
 
@@ -387,6 +397,40 @@ export function AdminBookings() {
       toast(`${b.ref} marked ${b.payment_status === "paid" ? "unpaid" : "paid"}.`);
       reload();
     } catch (e) { toast(e instanceof Error ? e.message : "Update failed.", "err"); }
+    finally { setBusy(null); }
+  }
+
+  function notificationToast(res: { sent?: number; pending?: number; failed?: number; stale?: number; reset?: number; recovered?: number }) {
+    const parts = [`${res.sent ?? 0} sent`];
+    if (res.recovered) parts.push(`${res.recovered} recovered`);
+    if (res.pending) parts.push(`${res.pending} waiting`);
+    if (res.failed) parts.push(`${res.failed} failed`);
+    if (res.stale) parts.push(`${res.stale} stale`);
+    if (res.reset) parts.push(`${res.reset} requeued`);
+    toast(`Notifications: ${parts.join(" · ")}.`, res.failed ? "err" : "ok");
+  }
+
+  async function retryNotification(r: Rental) {
+    if (busy) return;
+    setBusy(r.id);
+    try {
+      const res = await adminApi<{ sent: number; pending: number; failed: number; stale: number; reset: number }>(
+        "admin_notifications_retry", { method: "POST", body: { rental_id: r.id } });
+      notificationToast(res);
+      reload();
+    } catch (e) { toast(e instanceof Error ? e.message : "Retry failed.", "err"); }
+    finally { setBusy(null); }
+  }
+
+  async function sendQueued() {
+    if (busy) return;
+    setBusy("dispatch");
+    try {
+      const res = await adminApi<{ sent: number; pending: number; failed: number; stale: number }>(
+        "admin_notifications_retry", { method: "POST", body: {} });
+      notificationToast(res);
+      reload();
+    } catch (e) { toast(e instanceof Error ? e.message : "Dispatch failed.", "err"); }
     finally { setBusy(null); }
   }
 
@@ -478,12 +522,17 @@ export function AdminBookings() {
         )
       ) : (
         <>
-          <div className="adm-tabs" style={{ marginTop: 14 }}>
-            {RENTAL_TABS.map((t) => (
-              <button key={t} type="button" className={`adm-tab${rentalTab === t ? " active" : ""}`} onClick={() => setRentalTab(t)}>
-                {t === "all" ? "All" : RENTAL_STATUS_LABEL[t]}
-              </button>
-            ))}
+          <div style={{ display: "flex", gap: 12, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", marginTop: 14 }}>
+            <div className="adm-tabs">
+              {RENTAL_TABS.map((t) => (
+                <button key={t} type="button" className={`adm-tab${rentalTab === t ? " active" : ""}`} onClick={() => setRentalTab(t)}>
+                  {t === "all" ? "All" : RENTAL_STATUS_LABEL[t]}
+                </button>
+              ))}
+            </div>
+            <button className="btn btn-ghost btn-sm" type="button" disabled={!!busy} onClick={() => void sendQueued()}>
+              Send queued notifications
+            </button>
           </div>
           {rentals.loading ? <div className="spinner" /> : null}
           {rentals.error ? <p className="form-error">{rentals.error}</p> : null}
@@ -493,7 +542,7 @@ export function AdminBookings() {
           {!rentals.loading && (rentals.data ?? []).length > 0 ? (
             <div className="table-wrap">
               <table className="data">
-                <thead><tr><th>Booking</th><th>Customer</th><th>Unit</th><th>Out</th><th>Due back</th><th>Timer</th><th>Returned</th><th>Late fee</th><th>Status</th><th></th></tr></thead>
+                <thead><tr><th>Booking</th><th>Customer</th><th>Unit</th><th>Out</th><th>Due back</th><th>Timer</th><th>Returned</th><th>Late fee</th><th>Extension</th><th>Notify</th><th>Status</th><th></th></tr></thead>
                 <tbody>
                   {rentals.data!.map((r) => (
                     <tr key={r.id}>
@@ -520,9 +569,39 @@ export function AdminBookings() {
                           <div><Badge tone="green">Settled</Badge></div>
                         ) : null}
                       </td>
+                      <td className="mono">
+                        {r.extension_fee > 0 ? <div>+{fmtTZS(r.extension_fee)}</div> : <span className="hint">—</span>}
+                        {extensionActionable(r) ? (
+                          <div><Badge tone="gold">+{fmtTZS(r.extension_request!.amount)} pending</Badge></div>
+                        ) : null}
+                      </td>
+                      <td>
+                        {r.last_notification ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
+                            <Badge tone={NOTIFICATION_STATUS_TONE[r.last_notification.status]}>
+                              {titleCase(r.last_notification.status).toUpperCase()}
+                            </Badge>
+                            <span className="hint" style={{ fontSize: ".72rem" }}>
+                              {NOTIFICATION_KIND_LABEL[r.last_notification.kind] ?? titleCase(r.last_notification.kind)}
+                            </span>
+                            {r.last_notification.status === "failed" || r.last_notification.status === "stale" ? (
+                              <button className="btn btn-ghost btn-sm" type="button" disabled={!!busy} onClick={() => void retryNotification(r)}>Retry</button>
+                            ) : null}
+                          </div>
+                        ) : <span className="hint">—</span>}
+                      </td>
                       <td><Badge tone={RENTAL_STATUS_TONE[r.status]}>{RENTAL_STATUS_LABEL[r.status]}</Badge></td>
                       <td>
                         <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          {extensionActionable(r) ? (
+                            <>
+                              <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setApproveFor(r)}>
+                                Approve +{fmtTZS(r.extension_request!.amount)}
+                              </button>
+                              <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => setDeclineFor(r)}>Decline</button>
+                            </>
+                          ) : null}
+                          {r.is_guest ? <button className="btn btn-ghost btn-sm" disabled={!!busy} onClick={() => setTrackFor(r)}>Track link</button> : null}
                           {r.status === "active" || r.status === "overdue" ? <button className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => setReturnFor(r)}>End rental</button> : null}
                           {(r.late_fee_due ?? 0) > 0 ? <button className="btn btn-gold btn-sm" disabled={!!busy} onClick={() => setSettleFor(r)}>Settle late fee</button> : null}
                         </span>
@@ -540,6 +619,9 @@ export function AdminBookings() {
       {activateFor ? <ActivateModal booking={activateFor} onClose={() => setActivateFor(null)} onDone={reload} /> : null}
       {returnFor ? <ReturnModal rental={returnFor} onClose={() => setReturnFor(null)} onDone={reload} /> : null}
       {settleFor ? <SettleLateFeeModal rental={settleFor} onClose={() => setSettleFor(null)} onDone={reload} /> : null}
+      {approveFor?.extension_request ? <ApproveExtensionModal rental={approveFor} onClose={() => setApproveFor(null)} onDone={reload} /> : null}
+      {declineFor?.extension_request ? <DeclineExtensionModal rental={declineFor} onClose={() => setDeclineFor(null)} onDone={reload} /> : null}
+      {trackFor ? <TrackerModal rental={trackFor} onClose={() => setTrackFor(null)} /> : null}
     </>
   );
 }

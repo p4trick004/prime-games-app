@@ -33,8 +33,8 @@ admin operations console.
 │   └── .env.example        # Public frontend env template
 ├── supabase/
 │   ├── functions/app/      # Production Edge Function (handler + libs)
-│   ├── migrations/         # Phase 3 schema + 0013 Model C
-│   └── validation/         # 0011 structure + 0012 scenario tests
+│   ├── migrations/         # Schema through 0028 (identity + outbox remediation)
+│   └── validation/         # 0011 structure (incl. 0028 Section D) + 0012 scenario tests
 ├── dev/                    # Local harnesses, test suite, TOTP enrollment
 ├── web/                    # Static landing + built portal
 │   ├── index.html          # Landing (source)
@@ -113,17 +113,17 @@ frontend env.
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role key, server-side only |
 | `CORS_ORIGINS` | Comma-separated browser origin allowlist (fail-closed) |
 | `OTP_HASH_PEPPER` | Random secret (≥16 chars) mixed into every OTP hash; rotate invalidates all pending codes |
-| `WHATSAPP_ACCESS_TOKEN` | Meta WhatsApp Cloud API access token (system user, permanent) |
-| `WHATSAPP_PHONE_NUMBER_ID` | Cloud API phone number ID that sends the OTP template |
-| `WHATSAPP_GRAPH_VERSION` | Graph API version, e.g. `v21.0` |
-| `WHATSAPP_OTP_TEMPLATE_NAME` | Approved authentication/utility template name |
-| `WHATSAPP_OTP_TEMPLATE_LANG` | Template language code, e.g. `en` |
-| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | Shared token Meta echoes during webhook verification |
+| `NEXTSMS_API_TOKEN` | NextSMS v2 API token, sent as a bearer token to the Internet SMS API |
+| `NEXTSMS_SENDER_ID` | Approved NextSMS Sender ID, exactly as registered (case-sensitive) |
+| `NEXTSMS_WEBHOOK_VERIFY_TOKEN` | Random token required on NextSMS delivery callbacks; optional, but required to record final delivery results |
+| `PORTAL_URL` | Customer portal URL used in lifecycle messages (default `https://www.primegames.co.tz/portal/`) |
+| `TRACKER_LINK_BASE` | Base URL for guest tracker links, e.g. `https://www.primegames.co.tz/portal/#/t` |
+| `SUPPORT_WHATSAPP_URL` | Fallback WhatsApp link when a guest tracker link cannot be minted |
 
-Phone verification is disabled safely until **all** `WHATSAPP_*` values and
-`OTP_HASH_PEPPER` are present: `otp_start` answers `503 whatsapp_not_configured`
-and no code is generated, stored or marked verified. See
-[WhatsApp phone verification](#whatsapp-phone-verification-otp) for the Meta setup.
+Phone verification is disabled safely until `NEXTSMS_API_TOKEN`,
+`NEXTSMS_SENDER_ID` and `OTP_HASH_PEPPER` are present: `otp_start` answers
+`503 sms_not_configured` and no code is generated, stored or marked verified. See
+[SMS phone verification](#sms-phone-verification-otp) for the NextSMS setup.
 
 The authenticator secret is **not** an environment variable: it is enrolled from
 the admin console and stored in `public.admin_settings` (migration 0014,
@@ -190,15 +190,13 @@ and cannot complete. In **Authentication → URL Configuration**: set the Site
 URL to the live production domain and add `https://<domain>/**` to the redirect
 allowlist.
 
-## WhatsApp phone verification (OTP)
+## SMS phone verification (OTP)
 
 Members prove ownership of the phone they booked with by entering a one-time
-code delivered through the **official Meta WhatsApp Business Platform (Cloud
-API)**. There is no unofficial WhatsApp automation and no third-party OTP
-provider. Codes are 6 digits from a CSPRNG, stored only as SHA-256
-`pepper:phone:code` hashes, expire after 5 minutes, allow 5 attempts, and are
-rate-limited per phone (60 s resend cooldown, 5 sends/hour). A code is never
-returned in an API response or logged.
+code delivered through **NextSMS Internet SMS API v2**. Codes are 6 digits from
+a CSPRNG, stored only as SHA-256 `pepper:phone:code` hashes, expire after 5
+minutes, allow 5 attempts, and are rate-limited per phone (60 s resend cooldown,
+5 sends/hour). A code is never returned in an API response or logged.
 
 Verified ownership is non-destructive: guest customer rows, bookings, rentals
 and ledger rows keep their IDs. The verified account is linked to matching guest
@@ -207,39 +205,172 @@ gate and risk reporting aggregate over the identity group. Ambiguous groups
 (several names on one phone) become `conflict` links for admin review — never an
 automatic merge.
 
-### Meta setup
+Since 0028 the claim is verified-first and atomic: `link_verified_phone`
+validates the caller-owned, fresh (≤15 min) verification inside the database
+before any customer row is touched, stamps `claimed_at` so replays are
+read-only, and only then promotes the oldest matching guest (or creates one
+standard member when there are none). The generic `link_customer_auth` RPC now
+accepts only the admin-assisted method; the old OTP shortcut is rejected, so an
+invalid, expired or foreign verification can never attach guest history. Two
+accounts that verify the same phone cannot both attach it: the second claim
+fails `phone_already_verified` and no cross-account links are written.
 
-1. Create a **Meta Business** account and a **Meta app** with the WhatsApp
-   product added (developers.facebook.com).
-2. Add a WhatsApp **phone number** (the Meta test number is fine to start) and
-   note its **Phone number ID**.
-3. Create a **System User** with `whatsapp_business_messaging` permission and
-   generate a **permanent access token**.
-4. Create and get approval for a message **template** with one body variable
-   (the code), e.g. name `prime_games_otp`, language `en`, body
-   `Your Prime Games verification code is {{1}}. It expires in 5 minutes.`
-5. Webhook: point Meta's callback URL at
-   `https://<project-ref>.supabase.co/functions/v1/app?action=whatsapp_webhook`,
-   set the verify token to `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, and subscribe to the
-   `messages` field. The function answers Meta's `hub.challenge` handshake and
-   returns 404 for anything else.
+A failed provider send is closed out by `fail_phone_verification`, which burns
+the code, writes one audited `send_failed` event and — only for definitive
+provider rejections — releases the cooldown/quota slot. Uncertain outcomes
+(network aborts, malformed responses) burn the code but keep the rate-limit
+counters, so forcing send errors cannot bypass abuse limits.
+
+### NextSMS setup
+
+1. Create a NextSMS account, obtain approval for the Sender ID used by
+   `NEXTSMS_SENDER_ID`, and ensure the account has SMS credit.
+2. Open **Customer Profile → Customization → API Keys**, generate an API token,
+   and store it only in the Edge Function secrets as `NEXTSMS_API_TOKEN`.
+3. Optionally configure **Customer Profile → Customization → Webhooks** with
+   delivery callback URL
+   `https://<project-ref>.supabase.co/functions/v1/app?action=nextsms_webhook`
+   and a random verify token matching `NEXTSMS_WEBHOOK_VERIFY_TOKEN`. NextSMS
+   sends callbacks only for messages sent after saving the URL and does not
+   retry callbacks.
 
 ### Enabling it
 
 ```bash
 supabase secrets set \
   OTP_HASH_PEPPER='<random ≥16 chars>' \
-  WHATSAPP_ACCESS_TOKEN='<system user token>' \
-  WHATSAPP_PHONE_NUMBER_ID='<phone number id>' \
-  WHATSAPP_GRAPH_VERSION='v21.0' \
-  WHATSAPP_OTP_TEMPLATE_NAME='prime_games_otp' \
-  WHATSAPP_OTP_TEMPLATE_LANG='en' \
-  WHATSAPP_WEBHOOK_VERIFY_TOKEN='<random token>'
+  NEXTSMS_API_TOKEN='<api token>' \
+  NEXTSMS_SENDER_ID='<approved sender id>' \
+  NEXTSMS_WEBHOOK_VERIFY_TOKEN='<random token>'
 ```
 
-Until these are set the portal shows a clear "not configured" state; no code is
-sent and no phone can be marked verified. Deploy the `app` Edge Function after
-setting secrets (see the deployment order in the project operations notes).
+Until the token, Sender ID and OTP pepper are set the portal shows a clear "not
+configured" state; no code is sent and no phone can be marked verified. Deploy
+the `app` Edge Function after setting secrets (see the deployment order in the
+project operations notes).
+
+## Guest tracking, charged extensions & lifecycle notifications
+
+Migration `0027_guest_tracking_extensions_notifications.sql` adds the extension
+ledger column (`rentals.extension_fee`), `extension_requests`,
+`guest_tracking_links` and the `notification_events` outbox, plus the pricing
+RPCs (`rental_extension_options`, `extension_quote`,
+`create_extension_request`, `extend_rental`, `decline_extension_request`) and
+the triggers that queue lifecycle SMS messages.
+
+### Charged extensions
+
+Requests are made by members from **Dashboard → Extend rental** and by guests
+from their tracker page. The browser sends only the requested return time and a
+package choice; the server prices it and the request waits for admin approval in
+**Admin → Bookings & Rentals → Rentals** (*Approve* records the M-Pesa/cash
+receipt and moves the due time in one transaction; *Decline* leaves it
+untouched). Requests never move the due time while pending. Approval and payment
+must be completed before the request's original due time: at that boundary the
+request expires, the normal overdue sweep continues, and no extension receipt
+can be recorded. Overdue rentals cannot request, quote, or approve extensions;
+return and late-fee recovery remain unchanged. Pricing rules
+(Africa/Dar_es_Salaam):
+
+- **Weekend** — flat 50,000 only when the current due falls on a Friday and the
+  new due is within the same weekend (to Sunday 23:59).
+- **Night** — 15,000 per started 12h block, only when the current due is exactly
+  21:00.
+- **Starter** — 25,000/day (`ceil(hours/24)`) once the extension reaches 24h.
+- **Hourly** — otherwise 2,000/hour, half-up rounded (1h29m→1h, 1h30m→2h).
+
+Elapsed durations are priced at whole-minute precision, matching the browser's
+`datetime-local` input; sub-minute remainders cannot add an extra day or block.
+
+### Guest tracker
+
+Guests receive a private link (`TRACKER_LINK_BASE/<token>`, HMAC token, only its
+hash is stored). It shows live status/timer, late fees, and an *Extend rental*
+button, and stops working 3 days after the return. Admins copy/revoke/rotate the
+link from the Rentals tab (*Track link*); registered customers use their account
+instead and get `409 not_guest`.
+
+### Lifecycle notifications
+
+Confirmed bookings and active rentals queue SMS messages via DB triggers:
+booking confirmation, rental started, 24h and 1h reminders, due now, overdue,
+extension confirmed/declined, and returned. `pg_cron` job `rental-notifications`
+runs every minute to enqueue time-based events and, when `pg_net` and the two
+Vault secrets are present, call the dispatcher
+(`?action=dispatch_notifications`). Each tick also expires extension requests
+whose original deadline has passed. Admins can retry manually from the Rentals
+tab (*Send queued notifications*, and per-row *Retry* on failed/stale events).
+
+Only failed/stale events can be manually requeued; sent/delivered events are
+never replayed. Abandoned `processing` claims recover automatically after a
+15-minute lease, and concurrent dispatchers claim each pending row once.
+Provider delivery remains at-least-once: a NextSMS timeout cannot prove that
+the provider rejected the send. Accepted sends are stored as `sent`, never
+`delivered`; only an authenticated `DELIVERED` callback advances that state.
+Invalid destinations, unapproved senders and other permanent rejections become
+`failed`, while temporary provider failures, throttling and exhausted credits
+use bounded retries with backoff. Stale events are dropped rather than sent: a
+reminder whose due time has since moved (extension) or whose rental closed never
+goes out.
+
+Since 0028 the outbox is fenced and honest. Every dispatch claims its row with
+a fresh `claim_token` and increments `attempts` at claim time (bounded at 5);
+every finish/recovery write re-checks the token, so a stale worker can never
+complete or recover another worker's claim, and rows at the attempt limit fail
+permanently instead of retrying forever. Database failures are reported as
+errors, never disguised as pending. Sends whose outcome the provider cannot
+prove (network abort, malformed 200) become `failed` with
+`provider_uncertain:<reason>` and are never silently retried — admins reconcile
+them from the Rentals tab (*Retry*). Two new kinds queue transactionally with
+the booking (no provider call inside the transaction): `emergency_contact`, and
+`account_notice` when a guest books with a registered member's number; both
+require no rental and are sent by the dispatcher like every other kind.
+
+NextSMS callbacks are token-compared (not cryptographically signed) and are
+never retried by the provider: a receipt for an unknown message answers `404`,
+a receipt that contradicts the stored state answers `409`, an identical repeat
+is idempotent (`already_processed`), and only the final statuses
+DELIVERED/EXPIRED/DELETED/UNDELIVERABLE/REJECTED/SKIPPED/DISCARDED close an
+event — everything else is ignored. A message whose callback is missed stays
+`sent`.
+
+### Enablement order (after approval)
+
+1. Apply `0027_guest_tracking_extensions_notifications.sql` in the SQL Editor.
+2. Deploy the `app` Edge Function; set the env vars listed above.
+3. Store Vault secrets `prime_games_service_role_key` and
+   `prime_games_edge_url` (full `.../functions/v1/app` URL) so the cron
+   dispatcher can run; without them events simply queue.
+4. Configure NextSMS's delivery callback at `?action=nextsms_webhook` with the
+   verify token described above. Send responses use `PENDING` plus `messageId`
+   for provider acceptance; final delivery results arrive separately by callback.
+
+### 0028 remediation enablement (pending production approval)
+
+Migration `0028_security_notification_remediation.sql` and the matching Edge
+release must ship **together** — there is no safe independent order. The new
+Edge code requires the `claim_token` column, the `fail_phone_verification` RPC
+and the two new outbox kinds; the new database rejects the old Edge's OTP
+shortcut (`link_customer_auth('otp', …)` is refused) and treats
+`emergency_contact`/`account_notice` events as unknown kinds.
+
+1. **Preflight** (before applying): both queries must return 0 rows, or the new
+   unique indexes abort the migration —
+   `select customer_id, count(*) from public.customer_links where status = 'linked' group by 1 having count(*) > 1;`
+   and
+   `select provider_message_id, count(*) from public.notification_events where provider_message_id is not null group by 1 having count(*) > 1;`
+2. Apply `0028_security_notification_remediation.sql` in the SQL Editor, then
+   deploy the matching `app` Edge Function immediately.
+3. Verify with `validation/0011_validate_structure.sql` **Section D** (catalog +
+   grant assertions) and `validation/0012_scenario_tests.sql` (TEST 8 now
+   exercises the verified-first RPC and asserts the OTP shortcut is dead).
+
+Residual risks to review before go-live: at-least-once SMS duplication if a
+crash follows provider acceptance (claim fencing protects database state, not
+the external send); NextSMS never retries callbacks, so a missed receipt leaves
+an event `sent`; `provider_uncertain:*` failures require manual reconciliation;
+and OTP quota release on definitive provider rejections is a deliberate
+rate-limit trade-off.
 
 ## Migration roadmap
 
@@ -252,6 +383,7 @@ setting secrets (see the deployment order in the project operations notes).
 | 5 | Frontend integration & Vercel preparation | Complete |
 | 6 | Production cutover & validation | Complete |
 | 7 | Optional post-migration improvements | Pending (separate approval) |
+| 8 | Security & notification remediation (0028) | Local complete — production apply pending approval |
 
 ## Ownership
 

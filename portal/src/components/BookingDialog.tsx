@@ -534,7 +534,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                       <h3>Your details</h3>
                       <div className="field-row">
                         <label className="field"><span>Full name</span><input value={name} onChange={(e) => setName(e.target.value)} /></label>
-                        <label className="field"><span>Phone (WhatsApp)</span><input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0750389393" inputMode="tel" /></label>
+                        <label className="field"><span>Phone (SMS)</span><input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0750389393" inputMode="tel" /></label>
                       </div>
                       <div className="field-row">
                         <label className="field">

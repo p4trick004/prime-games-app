@@ -271,7 +271,7 @@ end $$;
 
 -- TEST 8: verified linking + rejection of unverified method -----------------
 do $$
-declare c uuid; uid uuid; rejected boolean := false; n int;
+declare c uuid; uid uuid; vid uuid; rejected boolean := false; n int;
 begin
   insert into public.customers (full_name, phone, customer_tier)
   values ('Link Tester', '255700000008', 'basic') returning id into c;
@@ -286,14 +286,27 @@ begin
   end;
   if not rejected then raise exception 'TEST 8 FAILED: unverified method not rejected'; end if;
 
-  -- verified OTP link to a real, unlinked auth user (read-only reference)
+  -- 0028: the generic shortcut must no longer accept the OTP method at all
+  begin
+    perform public.link_customer_auth(c, '99999999-9999-4999-8999-999999999999', 'otp', 'x');
+    raise exception 'TEST 8 FAILED: generic OTP link accepted';
+  exception when others then
+    if sqlerrm like '%unverified_link_method%' then null;
+    else raise exception 'TEST 8 FAILED: unexpected error %', sqlerrm; end if;
+  end;
+
+  -- 0028: verified OTP claims go through the verified-first RPC only
   select id into uid from auth.users u
     where not exists (select 1 from public.customers cc where cc.auth_user_id = u.id) limit 1;
   if uid is null then
-    raise notice 'TEST 8 PARTIAL: unverified-method rejection verified; no unlinked auth user for OTP link';
+    raise notice 'TEST 8 PARTIAL: unverified-method rejection verified; no unlinked auth user for OTP claim';
     return;
   end if;
-  perform public.link_customer_auth(c, uid, 'otp', 'otp-test-ref-123');
+  insert into public.phone_verifications (phone, auth_user_id, otp_hash, expires_at, verified_at, last_sent_at)
+  values ((select phone from public.customers where id = c), uid, repeat('x', 64),
+          now() + interval '5 minutes', now(), now())
+  returning id into vid;
+  perform public.link_verified_phone(vid, (select phone from public.customers where id = c), uid);
   if (select auth_user_id from public.customers where id = c) <> uid then
     raise exception 'TEST 8 FAILED: auth_user_id not attached'; end if;
   if (select customer_tier from public.customers where id = c) <> 'standard' then
@@ -301,7 +314,7 @@ begin
   select count(*) into n from public.customer_links
     where customer_id = c and verified and status = 'linked' and link_method = 'otp';
   if n <> 1 then raise exception 'TEST 8 FAILED: verified link not recorded'; end if;
-  raise notice 'TEST 8 PASS: unverified refused; OTP link attached, promoted to standard, audited';
+  raise notice 'TEST 8 PASS: unverified refused; OTP shortcut dead; verified-first claim attached, promoted to standard, audited';
 end $$;
 
 -- TEST 9: KYC document path constraint + audit ------------------------------
@@ -356,7 +369,7 @@ begin
   values ('Iso A', '255700000010', 'basic') returning id into a;
   insert into public.customers (full_name, phone, customer_tier)
   values ('Iso B', '255700000011', 'basic') returning id into b;
-  perform public.link_customer_auth(a, uid, 'otp', 'iso-otp-ref');
+  perform public.link_customer_auth(a, uid, 'admin_assisted', 'iso-admin-ref');
   insert into public.bookings (ref, customer_id, zone_key, address, package_key, days,
     start_date, start_time, id_type, id_number, ec_name, ec_phone, payment_method,
     rental_amount, discount, delivery_fee, total)

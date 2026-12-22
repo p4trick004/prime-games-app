@@ -131,3 +131,89 @@ select
 -- With the anon key, a direct GET /rest/v1/bookings returns [] (RLS) — verified
 -- out-of-band by the agent. No anon SELECT/INSERT/UPDATE/DELETE is permitted on
 -- any business table. service_role (backend only) bypasses RLS.
+
+-- ===== Section D: 0028 remediation assertions (run AFTER applying 0028) =====
+select check_name, case when ok then 'PASS' else 'FAIL' end as status
+from (
+  -- durable outbox hardening
+  select 'notification_events:rental_id_nullable',
+         coalesce((select is_nullable = 'YES' from information_schema.columns
+                    where table_schema = 'public' and table_name = 'notification_events'
+                      and column_name = 'rental_id'), false)
+  union all
+  select 'notification_events:claim_token_column',
+         exists (select 1 from information_schema.columns
+                  where table_schema = 'public' and table_name = 'notification_events'
+                    and column_name = 'claim_token')
+  union all
+  select 'notification_events:new_kinds_allowed',
+         coalesce((select pg_get_constraintdef(oid) like '%emergency_contact%account_notice%'
+                    from pg_constraint
+                   where connamespace = 'public'::regnamespace
+                     and conname = 'notification_events_kind_check'), false)
+  union all
+  select 'index:notification_events_provider_uidx',
+         exists (select 1 from pg_indexes where schemaname = 'public'
+                   and indexname = 'notification_events_provider_uidx')
+  union all
+  select 'index:customer_links_one_linked_identity_uidx',
+         exists (select 1 from pg_indexes where schemaname = 'public'
+                   and indexname = 'customer_links_one_linked_identity_uidx')
+  union all
+  -- OTP lifecycle hardening
+  select 'phone_verifications:claimed_at_column',
+         exists (select 1 from information_schema.columns
+                  where table_schema = 'public' and table_name = 'phone_verifications'
+                    and column_name = 'claimed_at')
+  union all
+  select 'otp_events:verification_id_fk',
+         exists (select 1 from pg_constraint
+                  where connamespace = 'public'::regnamespace
+                    and contype = 'f' and conrelid = 'public.otp_events'::regclass)
+  union all
+  select 'otp_events:quota_released_at_column',
+         exists (select 1 from information_schema.columns
+                  where table_schema = 'public' and table_name = 'otp_events'
+                    and column_name = 'quota_released_at')
+  union all
+  -- transactional notification triggers (no swallowed errors)
+  select 'trigger:bookings_notify_created',
+         exists (select 1 from information_schema.triggers
+                  where trigger_schema = 'public' and trigger_name = 'bookings_notify_created')
+  union all
+  select 'trigger:bookings_notify_confirmed',
+         exists (select 1 from information_schema.triggers
+                  where trigger_schema = 'public' and trigger_name = 'bookings_notify_confirmed')
+  union all
+  select 'trigger:rentals_notify_lifecycle',
+         exists (select 1 from information_schema.triggers
+                  where trigger_schema = 'public' and trigger_name = 'rentals_notify_lifecycle')
+  union all
+  -- 0028 RPCs exist
+  select 'function:' || f,
+         exists (select 1 from pg_proc pr join pg_namespace nn on nn.oid = pr.pronamespace
+                  where nn.nspname = 'public' and pr.proname = f)
+  from unnest(array['link_verified_phone','fail_phone_verification']) as f
+  union all
+  -- identity RPCs: no client (public/anon/authenticated) execute grant
+  select 'grant:no_client_execute:' || f,
+         not exists (
+           select 1 from information_schema.role_routine_grants g
+           where g.specific_schema = 'public' and g.specific_name = f
+             and g.grantee in ('public','anon','authenticated')
+             and g.privilege_type = 'EXECUTE')
+  from unnest(array[
+    'link_customer_auth','link_verified_phone',
+    'start_phone_verification','fail_phone_verification']) as f
+  union all
+  -- identity RPCs: service_role retains execute
+  select 'grant:service_role_execute:' || f,
+         exists (
+           select 1 from information_schema.role_routine_grants g
+           where g.specific_schema = 'public' and g.specific_name = f
+             and g.grantee = 'service_role' and g.privilege_type = 'EXECUTE')
+  from unnest(array[
+    'link_customer_auth','link_verified_phone',
+    'start_phone_verification','fail_phone_verification']) as f
+) checks
+order by check_name;

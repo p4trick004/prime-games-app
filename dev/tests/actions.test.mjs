@@ -23,7 +23,7 @@ const RETURN_B = at(5, 12);
 
 const ALL_ACTIONS = [
   "my_bookings", "auth_me", "my_rentals", "my_payments",
-  "create_booking", "booking_payment_complete", "track_booking", "register_customer", "link_guest", "otp_start", "otp_verify", "claim_guest_history", "whatsapp_webhook", "kyc_submit", "kyc_upload_url", "kyc_register",
+  "create_booking", "booking_payment_complete", "track_booking", "register_customer", "link_guest", "otp_start", "otp_verify", "claim_guest_history", "nextsms_webhook", "kyc_submit", "kyc_upload_url", "kyc_register",
   "admin_login",
   "admin_bookings", "admin_stats", "admin_customers", "admin_credit_events", "admin_links",
   "admin_rentals", "admin_consoles", "admin_console_location", "admin_console_detail", "admin_maintenance", "admin_transactions",
@@ -321,11 +321,11 @@ test("full lifecycle covers all 55 actions", async () => {
   });
   assert.equal(resolveBad.status, 400);
   covered.add("admin_link_resolve");
-  const hook = await call(ctx, "whatsapp_webhook", {
-    origin: null, params: { "hub.mode": "subscribe", "hub.verify_token": "wrong", "hub.challenge": "x" },
+  const hook = await call(ctx, "nextsms_webhook", {
+    method: "POST", origin: null, body: { token: "wrong", messageId: "7391827364512378881", status: "DELIVERED" },
   });
-  assert.equal(hook.status, 404);
-  covered.add("whatsapp_webhook");
+  assert.equal(hook.status, 401);
+  covered.add("nextsms_webhook");
 
   assert.deepEqual([...covered].sort(), [...ALL_ACTIONS].sort(), "every router action must be exercised");
   assert.equal(covered.size, 55);

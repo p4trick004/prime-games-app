@@ -11,6 +11,7 @@ import { readFile } from "node:fs/promises";
 import { join, normalize, extname } from "node:path";
 import { handleApi } from "../supabase/functions/app/handler.mjs";
 import { configureAuth } from "../supabase/functions/app/lib/core.mjs";
+import { dispatchNotifications } from "../supabase/functions/app/lib/notifications.mjs";
 import { createFakeSupabase, setFakeStorageOrigin } from "./edge-fake.mjs";
 import { setTestIssuer, testJwksUrl, testJwksResponse } from "./test-auth.mjs";
 import { createAuthStub } from "./auth-stub.mjs";
@@ -24,31 +25,39 @@ const ENV = {
   // Harness only: point at a local tracker stub to exercise admin_console_location.
   TRACKER_API_URL: process.env.TRACKER_API_URL ?? "",
   TRACKER_API_KEY: process.env.TRACKER_API_KEY ?? "",
-  // Harness only: fictional WhatsApp + OTP settings so the identity flow can be
+  // Harness only: fictional NextSMS settings so messaging flows can be
   // exercised locally. Sends are captured in memory and never leave the machine.
   OTP_HASH_PEPPER: process.env.OTP_HASH_PEPPER ?? "harness-pepper-local-only",
-  WHATSAPP_ACCESS_TOKEN: "harness-token",
-  WHATSAPP_PHONE_NUMBER_ID: "harness-number-id",
-  WHATSAPP_GRAPH_VERSION: "v21.0",
-  WHATSAPP_OTP_TEMPLATE_NAME: "primegames_otp",
-  WHATSAPP_OTP_TEMPLATE_LANG: "en_US",
-  WHATSAPP_NOTICE_TEMPLATE_NAME: "primegames_booking_notice",
-  WHATSAPP_NOTICE_TEMPLATE_LANG: "en_US",
-  WHATSAPP_WEBHOOK_VERIFY_TOKEN: "harness-webhook-token",
+  NEXTSMS_API_TOKEN: "harness-nextsms-token",
+  NEXTSMS_SENDER_ID: "PRIMEGAMES",
+  NEXTSMS_WEBHOOK_VERIFY_TOKEN: "harness-nextsms-webhook-token",
+  // Harness only: local tracker links + portal base for the notification bodies.
+  SUPABASE_SERVICE_ROLE_KEY: "harness-service-role-key",
+  TRACKER_LINK_BASE: "http://localhost:4175/#/t",
+  PORTAL_URL: "http://localhost:4175/",
+  SUPPORT_WHATSAPP_URL: "https://wa.me/255700000000",
 };
 
-const WHATSAPP_SENT = [];
+const NEXTSMS_SENT = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
-  if (String(input).startsWith("https://graph.facebook.com/")) {
+  if (String(input) === "https://messaging-service.co.tz/api/sms/v2/text/single") {
     const body = JSON.parse(init?.body ?? "{}");
-    WHATSAPP_SENT.push({
+    NEXTSMS_SENT.push({
       to: body.to,
-      template: body?.template?.name ?? null,
-      code: body?.template?.components?.[0]?.parameters?.[0]?.text ?? null,
+      from: body.from,
+      text: body.text,
+      reference: body.reference ?? null,
+      code: /\b\d{6}\b/.exec(body.text)?.[0] ?? null,
       at: new Date().toISOString(),
     });
-    return Response.json({ messages: [{ id: `wamid.harness.${WHATSAPP_SENT.length}` }] });
+    return Response.json({
+      messages: [{
+        to: body.to,
+        status: { groupId: 18, groupName: "PENDING", id: 51, name: "ENROUTE (SENT)" },
+        messageId: `739182736451237${String(NEXTSMS_SENT.length).padStart(4, "0")}`,
+      }],
+    });
   }
   return realFetch(input, init);
 };
@@ -81,10 +90,21 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ ok: true, rental }));
     return;
   }
-  if (url.pathname === "/dev/whatsapp") {
-    // Harness-only: reveals the captured OTP codes for local UI testing.
+  if (url.pathname === "/dev/notification-tick" && req.method === "POST") {
+    // Harness-only: the real cron expires requests, sweeps overdue rentals,
+    // enqueues events and calls the edge dispatcher every minute.
+    const expired = await supabase.rpc("expire_extension_requests");
+    const overdue = await supabase.rpc("sweep_overdue_rentals");
+    const enqueued = await supabase.rpc("enqueue_due_rental_notifications");
+    const dispatch = await dispatchNotifications(supabase, (n) => ENV[n]);
+    res.writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ expired: expired.data, overdue: overdue.data, enqueued: enqueued.data, dispatch }));
+    return;
+  }
+  if (url.pathname === "/dev/nextsms") {
+    // Harness-only: reveals captured SMS and OTP codes for local UI testing.
     const phone = url.searchParams.get("phone");
-    const sent = phone ? WHATSAPP_SENT.filter((m) => m.to.includes(phone.replace(/\D/g, "").replace(/^0/, "255"))) : WHATSAPP_SENT;
+    const sent = phone ? NEXTSMS_SENT.filter((m) => m.to.includes(phone.replace(/\D/g, "").replace(/^0/, "255"))) : NEXTSMS_SENT;
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ sent }));
     return;
   }

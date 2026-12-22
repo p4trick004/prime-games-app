@@ -76,6 +76,7 @@
 .adm-section { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin: 4px 0 14px; }
 .adm-section h2 { font-size: 1.05rem; font-weight: 700; }
 .adm-section .hint { color: var(--dim); font-size: .82rem; }
+.adm-modal .hint { color: var(--dim); font-size: .82rem; }
 
 /* Filter chips */
 .chip-row { display: flex; gap: 8px; flex-wrap: wrap; }

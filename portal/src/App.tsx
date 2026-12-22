@@ -11,6 +11,7 @@ import { Dashboard } from "./pages/Dashboard";
 import { Settings } from "./pages/Settings";
 import { Rules } from "./pages/Rules";
 import { Track } from "./pages/Track";
+import { TrackToken } from "./pages/TrackToken";
 
 import { AdminAuthProvider, useAdminAuth } from "./lib/adminAuth";
 import { ToastProvider } from "./components/admin/AdminUi";
@@ -73,6 +74,7 @@ export default function App() {
             <Route path="/welcome" element={<Welcome />} />
             <Route path="/rules" element={<Rules />} />
             <Route path="/track" element={<Track />} />
+            <Route path="/t/:token" element={<TrackToken />} />
             <Route path="/" element={<Protected><Dashboard /></Protected>} />
             <Route path="/browse" element={<Protected><Navigate to="/" replace state={{ openBooking: true }} /></Protected>} />
             <Route path="/profile" element={<Protected><Navigate to="/settings" replace /></Protected>} />

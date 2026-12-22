@@ -1,4 +1,5 @@
 // Shared shapes returned by the admin_* endpoints. Mirrors the managed-DB columns.
+import type { ExtensionRequest, NotificationDigest } from "./extensions";
 
 export type ConsoleStatus = "available" | "rented" | "maintenance" | "retired";
 export type ConditionGrade = "excellent" | "good" | "fair" | "poor";
@@ -188,6 +189,11 @@ export interface Rental {
   late_fee: number | null;
   late_fee_settled: number;
   late_fee_due: number;
+  extension_fee: number;
+  is_guest: boolean;
+  extension_request: ExtensionRequest | null;
+  last_notification: NotificationDigest | null;
+  tracker_active: boolean;
   notes: string | null;
   created_at: string;
   customer_name: string;

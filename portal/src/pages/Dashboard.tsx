@@ -4,6 +4,7 @@ import { useAuth } from "../lib/auth";
 import { useCustomer } from "../lib/customer";
 import { useMyBookings, STATUS_LABEL } from "../lib/bookings";
 import { useMyRentals, RENTAL_STATUS_LABEL, RENTAL_STATUS_TONE } from "../lib/rentals";
+import type { Rental } from "../lib/rentals";
 import { useMyPayments } from "../lib/payments";
 import { PACKAGE_META } from "../lib/pricing";
 import { fmtTZS, fmtDateShort, fmtTime } from "../lib/format";
@@ -11,6 +12,7 @@ import { fmtStamp } from "../lib/adminLabels";
 import { WHATSAPP_NUMBER } from "../config";
 import { StatCard, Badge, Countdown, Timer, Spinner, Empty, Ic } from "../components/ui";
 import { BookingDialog } from "../components/BookingDialog";
+import { ExtendRentalDialog } from "../components/ExtendRentalDialog";
 import { NotificationBell } from "../components/NotificationBell";
 import { buildNotices } from "../lib/notices";
 
@@ -36,6 +38,7 @@ export function Dashboard() {
   const [bookingOpen, setBookingOpen] = useState(() =>
     Boolean((location.state as { openBooking?: boolean } | null)?.openBooking),
   );
+  const [extendFor, setExtendFor] = useState<Rental | null>(null);
 
   useEffect(() => {
     if ((location.state as { openBooking?: boolean } | null)?.openBooking) {
@@ -256,10 +259,39 @@ export function Dashboard() {
                       </div>
                     </div>
 
+                    <div className="rental-ext">
+                      {late ? (
+                        <p className="rental-note" style={{ margin: 0 }}>
+                          <Badge tone="gray">EXTENSIONS CLOSED</Badge> The original due time has passed. Please return the
+                          console; any pending request expires without moving the due time or recording a payment.
+                        </p>
+                      ) : rental.extension_request ? (
+                        <p className="rental-note" style={{ margin: 0 }}>
+                          <Badge tone="gold">EXTENSION PENDING</Badge>{" "}
+                          Requested due {fmtStamp(rental.extension_request.requested_due_at)} ·{" "}
+                          <span className="mono">{fmtTZS(rental.extension_request.amount)}</span> — awaiting approval. Your due
+                          time stays {fmtStamp(rental.expected_return_at)} until then. The request expires at that deadline.
+                        </p>
+                      ) : (
+                        <>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExtendFor(rental)}>
+                            Extend rental
+                          </button>
+                          <span className="hint">Priced by package · approval and payment must be completed before the current due time.</span>
+                        </>
+                      )}
+                    </div>
+
+                    {(rental.extension_fee ?? 0) > 0 ? (
+                      <p className="rental-note">
+                        Extensions charged so far: <span className="mono gold">{fmtTZS(rental.extension_fee)}</span> — included
+                        in your outstanding balance.
+                      </p>
+                    ) : null}
+
                     <p className="rental-note">
                       <strong>Return:</strong> our rider collects the console from your delivery address when your period ends.
-                      {late ? " This rental is overdue — late fees may apply." : ""}{" "}
-                      <a href={`https://wa.me/${WHATSAPP_NUMBER}`} target="_blank" rel="noopener">Message us to extend.</a>
+                      {late ? " This rental is overdue — late fees may apply." : ""}
                     </p>
                   </article>
                 );
@@ -346,6 +378,17 @@ export function Dashboard() {
 
       {bookingOpen ? (
         <BookingDialog onClose={() => setBookingOpen(false)} onBooked={afterBooked} />
+      ) : null}
+
+      {extendFor && extendFor.expected_return_at ? (
+        <ExtendRentalDialog
+          target={{ kind: "member", rentalId: extendFor.id }}
+          targetLabel={`${extendFor.unit_code ?? pkgName(extendFor.package_key)} · ${extendFor.booking_ref ?? "rental"}`}
+          currentDue={extendFor.expected_return_at}
+          options={null}
+          onClose={() => setExtendFor(null)}
+          onRequested={() => void reloadRentals()}
+        />
       ) : null}
     </>
   );

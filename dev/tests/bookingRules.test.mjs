@@ -11,10 +11,13 @@ installJwksStub();
 
 const smsCalls = [];
 const jwksFetch = globalThis.fetch;
+let smsSeq = 0n;
 globalThis.fetch = async (input, init) => {
-  if (String(input) === "https://sms.test/send") {
+  if (String(input) === "https://messaging-service.co.tz/api/sms/v2/text/single") {
     smsCalls.push({ init });
-    return Response.json({ ok: true });
+    return Response.json({
+      messages: [{ status: { groupId: 18, groupName: "PENDING", id: 51, name: "ENROUTE (SENT)" }, messageId: (7391827364512378881n + smsSeq++).toString() }],
+    });
   }
   return jwksFetch(input, init);
 };
@@ -143,14 +146,75 @@ test("payment complete only applies to pay-now bookings", async () => {
   assert.equal(done.status, 400);
 });
 
-test("a confirmed booking texts the emergency contact", async () => {
-  const ctx = setup({ SMS_API_URL: "https://sms.test/send", SMS_API_KEY: "test-key" });
+const SERVICE = "Bearer test-service-role-key";
+const dispatch = (ctx) => call(ctx, "dispatch_notifications", { method: "POST", headers: { authorization: SERVICE }, body: {} });
+
+test("a booking queues the emergency contact notice and the dispatcher texts it", async () => {
+  const ctx = setup();
   smsCalls.length = 0;
   const res = await book(ctx, { ec_phone: "0712345679" });
   assert.equal(res.status, 200);
+
+  const events = ctx.supabase._tables.notification_events.filter((e) => e.kind === "emergency_contact");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].phone, "255712345679");
+  assert.equal(events[0].status, "pending");
+  assert.equal(smsCalls.length, 0, "no provider call happens inside booking creation");
+
+  const sent = await dispatch(ctx);
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.sent, 1);
   assert.equal(smsCalls.length, 1);
   const payload = JSON.parse(smsCalls[0].init.body);
   assert.equal(payload.to, "255712345679");
-  assert.ok(payload.message.includes(res.body.booking.ref));
-  assert.ok(payload.message.includes(today));
+  assert.ok(payload.text.includes(res.body.booking.ref));
+  assert.ok(payload.text.includes(today));
+  assert.equal(payload.from, "PRIMEGAMES");
+  assert.equal(events[0].status, "sent");
+});
+
+test("a guest booking on a registered number queues the account notice", async () => {
+  const ctx = setup();
+  smsCalls.length = 0;
+  const userId = "55555555-5555-5555-8555-555555555555";
+  await seed(ctx, "customers", {
+    id: "66666666-6666-6666-8666-666666666666", auth_user_id: userId, full_name: "Registered Owner",
+    phone: "255712345678", customer_tier: "standard", credit_limit: 0, customer_status: "active",
+  });
+  const res = await book(ctx, { phone: "0712345678" });
+  assert.equal(res.status, 200);
+
+  const notices = ctx.supabase._tables.notification_events.filter((e) => e.kind === "account_notice");
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].phone, "255712345678");
+  assert.equal(smsCalls.length, 0);
+
+  const sent = await dispatch(ctx);
+  assert.equal(sent.body.sent, 2, JSON.stringify(sent.body));
+  const account = smsCalls.find((c) => JSON.parse(c.init.body).to === "255712345678");
+  assert.ok(account, "the registered owner receives the notice");
+  const text = JSON.parse(account.init.body).text;
+  assert.match(text, /guest booking/);
+  assert.equal(text.includes(res.body.booking.ref), false, "the notice carries no booking details");
+});
+
+test("a provider outage never blocks booking creation", async () => {
+  const ctx = setup();
+  smsCalls.length = 0;
+  const priorFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (String(input) === "https://messaging-service.co.tz/api/sms/v2/text/single") {
+      throw new TypeError("provider unreachable");
+    }
+    return priorFetch(input, init);
+  };
+  try {
+    const res = await book(ctx, { ec_phone: "0712345679" });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+  } finally {
+    globalThis.fetch = priorFetch;
+  }
+  const events = ctx.supabase._tables.notification_events.filter((e) => e.kind === "emergency_contact");
+  assert.equal(events.length, 1, "the notice is durable despite the outage");
+  assert.equal(events[0].status, "pending");
 });

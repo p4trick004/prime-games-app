@@ -79,7 +79,7 @@ export function buildNotices(d: NoticeData): Notice[] {
     notices.push({ id: "link", title: "Account link pending verification", sub: "Eligible history appears after verification", tone: "gold", to: "/settings" });
   }
   if (d.customer && !d.phoneVerified) {
-    notices.push({ id: "verify-phone", title: "Verify your phone on WhatsApp", sub: "Attach previous guest bookings to this account", tone: "gold", to: "/settings" });
+    notices.push({ id: "verify-phone", title: "Verify your phone by SMS", sub: "Attach previous guest bookings to this account", tone: "gold", to: "/settings" });
   }
   if (!premium) {
     notices.push({ id: "upgrade", title: "Upgrade to Premium", sub: "Priority delivery and higher credit limits", tone: "gold", to: "/settings" });

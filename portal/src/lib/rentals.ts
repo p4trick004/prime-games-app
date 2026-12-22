@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { useAuth } from "./auth";
+import type { ExtensionRequest, NotificationDigest } from "./extensions";
 
 export type RentalStatus = "scheduled" | "active" | "returned" | "overdue" | "cancelled";
 
@@ -18,6 +19,11 @@ export interface Rental {
   late_fee: number | null;
   late_fee_settled: number;
   late_fee_due: number;
+  extension_fee: number;
+  is_guest?: boolean;
+  extension_request?: ExtensionRequest | null;
+  last_notification?: NotificationDigest | null;
+  tracker_active?: boolean;
   notes: string | null;
   created_at: string;
   customer_name: string;

@@ -396,6 +396,35 @@ table.data tr:last-child td { border-bottom: 0; }
 .mini-label { display: block; font: 600 9.5px var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); margin-bottom: 5px; }
 .rental-note { color: var(--dim); font-size: .83rem; margin: 14px 0 0; }
 .rental-note strong { color: var(--text); }
+
+/* ---------- Extend rental dialog ---------- */
+.rental-ext { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.rental-ext .hint { color: var(--dim); font-size: .8rem; }
+.ext-dialog { width: min(580px, 100%); }
+.ext-dialog .hint { color: var(--dim); font-size: .8rem; }
+.ext-pkgs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 8px 0 16px; }
+.ext-pkg {
+  display: flex; flex-direction: column; gap: 3px; text-align: left;
+  padding: 11px 13px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--line-strong); background: var(--panel-2); color: var(--text);
+}
+.ext-pkg:disabled { opacity: .45; cursor: not-allowed; }
+.ext-pkg strong { font-size: .9rem; }
+.ext-pkg span { color: var(--dim); font-size: .75rem; }
+.ext-pkg.selected { border-color: rgba(34, 217, 238, .7); background: rgba(34, 217, 238, .08); box-shadow: 0 0 0 1px rgba(34, 217, 238, .25) inset; }
+.ext-quote {
+  display: flex; justify-content: space-between; gap: 16px; align-items: center; flex-wrap: wrap;
+  border: 1px dashed var(--line-strong); border-radius: 12px; padding: 12px 14px; min-height: 58px;
+}
+.ext-quote > div { display: flex; flex-direction: column; gap: 2px; }
+.ext-quote .hint { color: var(--dim); font-size: .76rem; }
+.ext-quote.quoting { opacity: .75; }
+.ext-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.ext-done { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 10px 4px 4px; }
+.ext-done .ext-quote { width: 100%; text-align: left; }
+@media (max-width: 520px) {
+  .ext-pkgs { grid-template-columns: 1fr; }
+}
 .next-booking { margin-top: 12px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .next-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
 .next-when { margin: 0; display: flex; flex-direction: column; gap: 3px; }

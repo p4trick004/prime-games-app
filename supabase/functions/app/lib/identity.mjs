@@ -1,9 +1,9 @@
 // Verified phone ownership: OTP issuance/verification and non-destructive
-// identity attachment. Codes are hashed before touching the database; the
-// WhatsApp send happens after the row exists so a failed send invalidates it.
+// identity attachment. Codes are hashed before touching the database; the SMS
+// send happens after the row exists so a failed send invalidates it.
 import { normalizePhone } from "./core.mjs";
 import { generateOtp, hashOtp, otpPepper, isValidOtpFormat, OTP } from "./otp.mjs";
-import { whatsappConfigured, sendWhatsappOtp } from "./whatsapp.mjs";
+import { nextSmsConfigured, sendNextSmsOtp } from "./nextsms.mjs";
 
 const OTP_ERRORS = {
   invalid_input: 400,
@@ -25,7 +25,7 @@ export async function startPhoneVerification(supabase, env, { rawPhone, user }) 
   if (!phone) return { error: "invalid_phone", status: 400 };
   const pepper = otpPepper(env);
   if (!pepper) return { error: "otp_not_configured", status: 503 };
-  if (!whatsappConfigured(env)) return { error: "whatsapp_not_configured", status: 503 };
+  if (!nextSmsConfigured(env)) return { error: "sms_not_configured", status: 503 };
 
   const code = generateOtp();
   const hash = await hashOtp(pepper, phone, code);
@@ -45,54 +45,25 @@ export async function startPhoneVerification(supabase, env, { rawPhone, user }) 
   const row = Array.isArray(data) ? data[0] : data;
   if (!row?.verification_id) return { error: "database_request_failed", status: 503 };
 
-  const sent = await sendWhatsappOtp(env, phone, code);
+  const sent = await sendNextSmsOtp(env, phone, code, row.verification_id);
   if (!sent.sent) {
-    await supabase.from("phone_verifications")
-      .update({ consumed_at: new Date().toISOString() })
-      .eq("id", row.verification_id);
-    await supabase.from("otp_events").insert({
-      phone, auth_user_id: user.sub, event: "send_failed", detail: sent.error ?? "send_failed",
+    const { error: cleanupError } = await supabase.rpc("fail_phone_verification", {
+      p_verification_id: row.verification_id,
+      p_auth_user_id: user.sub,
+      p_detail: sent.error ?? "send_failed",
+      p_definitive_rejection: sent.definitive_rejection === true,
     });
-    return { error: sent.error === "not_configured" ? "whatsapp_not_configured" : "whatsapp_send_failed", status: 502 };
+    if (cleanupError) return { error: "database_request_failed", status: 503 };
+    return { error: sent.error === "not_configured" ? "sms_not_configured" : "sms_send_failed", status: 502 };
   }
 
   return {
     ok: true,
     phone,
-    channel: "whatsapp",
+    channel: "sms",
     expires_in: OTP.TTL_SECONDS,
     resend: Boolean(row.resend),
   };
-}
-
-// Resolves the member customer row for this auth user, claiming the oldest
-// guest row in place when the account has not been materialised yet (Flow B).
-async function resolveMemberForVerification(supabase, user, phone) {
-  const { data: member, error } = await supabase.from("customers").select("*")
-    .eq("auth_user_id", user.sub).maybeSingle();
-  if (error) throw new Error("database_request_failed");
-  if (member) return member;
-
-  const { data: guests, error: guestErr } = await supabase.from("customers").select("*")
-    .eq("phone", phone).order("created_at", { ascending: true });
-  if (guestErr || !Array.isArray(guests)) throw new Error("database_request_failed");
-  const candidates = guests.filter((g) => g.auth_user_id === null);
-  if (candidates.length === 0) return null;
-
-  const { error: rpcErr } = await supabase.rpc("link_customer_auth", {
-    p_customer_id: candidates[0].id,
-    p_auth_user_id: user.sub,
-    p_method: "otp",
-    p_evidence: `otp:${phone}`,
-  });
-  if (rpcErr) {
-    const msg = rpcMessage(rpcErr);
-    if (msg.includes("auth_user_already_linked")) return null;
-    throw new Error("database_request_failed");
-  }
-  const { data: claimed } = await supabase.from("customers").select("*")
-    .eq("id", candidates[0].id).maybeSingle();
-  return claimed ?? null;
 }
 
 export async function verifyPhoneOtp(supabase, env, { rawPhone, code, user, claim = false }) {
@@ -155,33 +126,29 @@ export async function verifyPhoneOtp(supabase, env, { rawPhone, code, user, clai
     };
   }
 
-  let member;
-  try {
-    member = await resolveMemberForVerification(supabase, user, phone);
-  } catch {
-    return { error: "database_request_failed", status: 503 };
-  }
-  if (!member) return { error: "customer_not_found", status: 409 };
-
   const verificationId = data.verification_id;
-  const { data: linkData, error: linkErr } = await supabase.rpc("link_verified_phone", {
+  return claimVerifiedPhone(supabase, { phone, verificationId, user });
+}
+
+async function claimVerifiedPhone(supabase, { phone, verificationId, user }) {
+  const { data, error } = await supabase.rpc("link_verified_phone", {
     p_auth_user_id: user.sub,
     p_phone: phone,
     p_verification_id: verificationId,
     p_actor: `customer:${user.sub}`,
   });
-  if (linkErr) return linkError(linkErr);
-  const row = Array.isArray(linkData) ? linkData[0] : linkData;
-  const linked = row?.linked_customer_ids ?? [];
-  const conflicts = Number(row?.conflict_count ?? 0);
-
+  if (error) return linkError(error);
+  const { data: member, error: memberError } = await supabase.from("customers").select("id")
+    .eq("auth_user_id", user.sub).maybeSingle();
+  if (memberError || !member) return { error: "database_request_failed", status: 503 };
+  const row = Array.isArray(data) ? data[0] : data;
   return {
     ok: true,
     phone,
     verified: true,
     customer_id: member.id,
-    linked_customer_ids: linked,
-    needs_review: conflicts > 0,
+    linked_customer_ids: row?.linked_customer_ids ?? [],
+    needs_review: Number(row?.conflict_count ?? 0) > 0,
   };
 }
 
@@ -189,7 +156,9 @@ function linkError(error) {
   const msg = rpcMessage(error);
   if (msg.includes("verification_invalid")) return { error: "verification_invalid", status: 409 };
   if (msg.includes("phone_conflict")) return { error: "phone_conflict", status: 409 };
-  if (msg.includes("phone_already_verified")) return { error: "phone_already_verified", status: 409 };
+  if (msg.includes("phone_already_verified") || error?.code === "23505") {
+    return { error: "phone_already_verified", status: 409 };
+  }
   if (msg.includes("customer_not_found")) return { error: "customer_not_found", status: 409 };
   return { error: "database_request_failed", status: 503 };
 }
@@ -207,31 +176,7 @@ export async function claimGuestHistory(supabase, { rawPhone, verificationId, us
     return { error: "invalid_input", status: 400 };
   }
 
-  let member;
-  try {
-    member = await resolveMemberForVerification(supabase, user, phone);
-  } catch {
-    return { error: "database_request_failed", status: 503 };
-  }
-  if (!member) return { error: "customer_not_found", status: 409 };
-
-  const { data, error } = await supabase.rpc("link_verified_phone", {
-    p_auth_user_id: user.sub,
-    p_phone: phone,
-    p_verification_id: verificationId,
-    p_actor: `customer:${user.sub}`,
-  });
-  if (error) return linkError(error);
-
-  const row = Array.isArray(data) ? data[0] : data;
-  return {
-    ok: true,
-    phone,
-    verified: true,
-    customer_id: member.id,
-    linked_customer_ids: row?.linked_customer_ids ?? [],
-    needs_review: Number(row?.conflict_count ?? 0) > 0,
-  };
+  return claimVerifiedPhone(supabase, { phone, verificationId, user });
 }
 
 export async function identityGroup(supabase, customerId) {

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps" width="512" height="512" viewBox="0 0 512 512">
+  <title>PRIME GAMES</title>
+  <desc>PRIME GAMES brand mark: silver triangle, circle, cross and square arranged in a row on a black square.</desc>
+  <rect width="512" height="512" fill="#05070b"/>
+  <g fill="none" stroke="#d9e2ee" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M76 205 L38 307 L114 307 Z" stroke-width="16"/>
+    <circle cx="196" cy="256" r="46" stroke-width="16"/>
+    <path d="M277 214 L355 298 M355 214 L277 298" stroke-width="20"/>
+    <rect x="389" y="209" width="94" height="94" rx="6" stroke-width="16"/>
+  </g>
+</svg>

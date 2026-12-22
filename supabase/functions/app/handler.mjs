@@ -14,11 +14,10 @@ import {
   optStr, optInt, optIso, optEnum, optUuid, collectFields, hasRequired,
 } from "./lib/core.mjs";
 import { priceBooking, makeRef, makeIncidentRef } from "./lib/pricing.mjs";
-import { buildEmergencyContactMessage, sendEmergencyContactSms } from "./lib/notify.mjs";
 import { currentUser, requireAdmin, hmacSign, safeEqual, issueAdminToken } from "./lib/auth.mjs";
 import { verifyTotp, base32Encode, TOTP_DIGITS, TOTP_PERIOD } from "./lib/totp.mjs";
 import { clientKey, throttleStatus, recordFailure, clearThrottle } from "./lib/throttle.mjs";
-import { mapBookings, mapConsoles, mapMaintenance, mapTransactions, mapIncidents } from "./lib/mapping.mjs";
+import { mapBookings, mapConsoles, mapMaintenance, mapTransactions, mapIncidents, mapById } from "./lib/mapping.mjs";
 import {
   resolveGuestCustomer, resolveMemberCustomer, getCustomerByAuth, getProfile,
   registerCustomer, requestGuestLink, approveLink, rejectLink, findGuestByPhone,
@@ -26,7 +25,10 @@ import {
 import { appendPayment, aggregateOutstanding, revenueStats } from "./lib/ledger.mjs";
 import { assignRental, activateRental, returnRental, settleLateFee, mapRentals } from "./lib/rentals.mjs";
 import { startPhoneVerification, verifyPhoneOtp, claimGuestHistory, identityGroup, resolveConflict } from "./lib/identity.mjs";
-import { whatsappWebhookChallenge, sendWhatsappNotice } from "./lib/whatsapp.mjs";
+import {
+  resolveTrackerLink, ensureTrackerLink, reissueTrackerLink, revokeTrackerLink,
+} from "./lib/tracker.mjs";
+import { dispatchNotifications, retryNotifications, decorateRentals } from "./lib/notifications.mjs";
 import {
   submitKyc, createKycUploadUrl, registerKycDocument, adminVerifyKyc, adminKycDownloadUrl, listKycDocuments,
 } from "./lib/kyc.mjs";
@@ -59,16 +61,6 @@ const bad = (error = "invalid_input", status = 400) => json({ error }, status);
 const failed = () => json({ error: "database_request_failed" }, 503);
 
 // ============================ CUSTOMER-FACING ============================
-
-// Scenario A: a guest booking used a number that already has a registered
-// account. Tell the account holder (fixed template, no booking details) so
-// they can verify and claim it. Never blocks or fails the booking.
-async function notifyRegisteredAccountOfGuestBooking(env, supabase, phone) {
-  if (!phone) return;
-  const { data } = await supabase.from("customers").select("id,auth_user_id").eq("phone", phone).limit(20);
-  if (!Array.isArray(data) || !data.some((c) => c.auth_user_id)) return;
-  await sendWhatsappNotice(env, phone);
-}
 
 async function handleCreateBooking(request, supabase, env) {
   const body = await readJsonBody(request);
@@ -140,14 +132,6 @@ async function handleCreateBooking(request, supabase, env) {
       notes,
     }).select("id,ref,rental_amount,discount,delivery_fee,total,status,payment_status").single();
     if (!error && data) {
-      const message = buildEmergencyContactMessage({
-        customerName: customer.full_name || name,
-        ref: data.ref,
-        startDate,
-        businessPhone: "255 750 389 393",
-      });
-      await sendEmergencyContactSms(env, { to: ecPhone, message });
-      if (!user) await notifyRegisteredAccountOfGuestBooking(env, supabase, phone);
       return json({
         ok: true,
         booking: data,
@@ -319,7 +303,161 @@ async function handleMyRentals(request, supabase) {
   const { data, error } = await supabase.from("rentals").select("*")
     .in("customer_id", ids).order("created_at", { ascending: false }).limit(200);
   if (error || !Array.isArray(data)) return failed();
-  return json({ items: await mapRentals(supabase, data) });
+  return json({ items: await decorateRentals(supabase, await mapRentals(supabase, data)) });
+}
+
+// ---- Charged extensions + guest tracker (members use their account) ----
+const EXTENSION_PACKAGES = ["auto", "hourly", "night", "starter", "weekend"];
+
+function extensionPackage(value) {
+  return typeof value === "string" && EXTENSION_PACKAGES.includes(value) ? value : null;
+}
+
+function extensionFailure(error) {
+  const msg = String(error?.message ?? "");
+  if (msg.includes("not_eligible")) return { error: "not_eligible", status: 409 };
+  if (msg.includes("request_stale")) return { error: "request_stale", status: 409 };
+  if (msg.includes("request_expired")) return { error: "request_expired", status: 409 };
+  if (msg.includes("request_not_pending")) return { error: "request_not_pending", status: 409 };
+  if (msg.includes("request_not_found")) return { error: "request_not_found", status: 404 };
+  if (msg.includes("rental_not_active")) return { error: "rental_not_active", status: 409 };
+  if (msg.includes("rental_not_found")) return { error: "rental_not_found", status: 404 };
+  if (msg.includes("invalid_input")) return { error: "invalid_input", status: 400 };
+  if (error?.code === "23505") return { error: "extension_pending", status: 409 };
+  return { error: "database_request_failed", status: 503 };
+}
+
+async function ownedRental(supabase, request, rentalId) {
+  const user = await currentUser(request);
+  if (!user) return { error: "unauthorized", status: 401 };
+  const customer = await getCustomerByAuth(supabase, user.sub);
+  if (!customer) return { error: "not_found", status: 404 };
+  const { data: rental, error } = await supabase.from("rentals").select("*").eq("id", rentalId).maybeSingle();
+  if (error) return { error: "database_request_failed", status: 503 };
+  if (!rental) return { error: "not_found", status: 404 };
+  const ids = await identityGroup(supabase, customer.id);
+  if (!ids.includes(rental.customer_id)) return { error: "not_found", status: 404 };
+  return { rental };
+}
+
+async function pendingExtension(supabase, rentalId) {
+  const { data } = await supabase.from("extension_requests").select("*")
+    .eq("rental_id", rentalId).eq("status", "pending")
+    .gt("current_due_at", new Date().toISOString()).limit(1);
+  return Array.isArray(data) ? data[0] ?? null : null;
+}
+
+// Member quote: without requested_due returns the eligible options; with it
+// returns the server-computed price. The browser never sends a price.
+async function handleRentalExtensionQuote(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || !UUID_RE.test(String(body.rental_id))) return bad();
+  const owned = await ownedRental(supabase, request, body.rental_id);
+  if (owned.error) return json({ error: owned.error }, owned.status);
+
+  if (body.requested_due === undefined || body.requested_due === null) {
+    const { data, error } = await supabase.rpc("rental_extension_options", { p_rental_id: body.rental_id });
+    if (error) { const f = extensionFailure(error); return json({ error: f.error }, f.status); }
+    return json({ ok: true, options: Array.isArray(data) ? data[0] ?? null : data ?? null });
+  }
+
+  const due = typeof body.requested_due === "string" && !Number.isNaN(Date.parse(body.requested_due))
+    ? new Date(body.requested_due).toISOString() : null;
+  const pkg = extensionPackage(body.package ?? "auto");
+  if (!due || !pkg) return bad();
+  const { data, error } = await supabase.rpc("extension_quote", {
+    p_rental_id: body.rental_id, p_requested_due: due, p_package: pkg,
+  });
+  if (error) { const f = extensionFailure(error); return json({ error: f.error }, f.status); }
+  return json({ ok: true, quote: Array.isArray(data) ? data[0] ?? null : data ?? null });
+}
+
+async function handleRequestRentalExtension(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || !UUID_RE.test(String(body.rental_id))) return bad();
+  const owned = await ownedRental(supabase, request, body.rental_id);
+  if (owned.error) return json({ error: owned.error }, owned.status);
+  const due = typeof body.requested_due === "string" && !Number.isNaN(Date.parse(body.requested_due))
+    ? new Date(body.requested_due).toISOString() : null;
+  const pkg = extensionPackage(body.package ?? "auto");
+  if (!due || !pkg) return bad();
+  if (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 500)) return bad();
+  const { data, error } = await supabase.rpc("create_extension_request", {
+    p_rental_id: body.rental_id, p_requested_due: due, p_package: pkg,
+    p_note: typeof body.note === "string" && body.note.trim() ? body.note.trim() : null,
+    p_requested_by: "customer", p_actor: "customer",
+  });
+  if (error) { const f = extensionFailure(error); return json({ error: f.error }, f.status); }
+  return json({ ok: true, request: data });
+}
+
+// ---- Public guest tracker: the token is the credential ----
+function trackerTokenOf(body) {
+  return typeof body?.token === "string" && body.token.length >= 20 && body.token.length <= 200 ? body.token : null;
+}
+
+async function handleTrackerStatus(request, supabase) {
+  const body = await readJsonBody(request);
+  const token = trackerTokenOf(body);
+  if (!token) return bad();
+  const ctx = await resolveTrackerLink(supabase, token);
+  if (!ctx) return json({ error: "tracker_not_found" }, 404);
+  const { data: options, error } = await supabase.rpc("rental_extension_options", { p_rental_id: ctx.rental.id });
+  // Returned rentals stay viewable for 3 days; they just have no extension options.
+  const notActive = error && String(error.message ?? "").includes("rental_not_active");
+  if (error && !notActive) return failed();
+  return json({
+    ok: true,
+    customer_name: ctx.customer?.full_name ?? "Customer",
+    booking: ctx.booking ? {
+      ref: ctx.booking.ref, status: ctx.booking.status, payment_status: ctx.booking.payment_status,
+      package_key: ctx.booking.package_key, days: ctx.booking.days, total: ctx.booking.total,
+      start_date: ctx.booking.start_date, start_time: ctx.booking.start_time,
+    } : null,
+    rental: {
+      status: ctx.rental.status, start_at: ctx.rental.start_at,
+      expected_return_at: ctx.rental.expected_return_at, actual_return_at: ctx.rental.actual_return_at,
+      late_fee: Number(ctx.rental.late_fee ?? 0), late_fee_due: ctx.lateFeeDue,
+      unit_code: ctx.console?.unit_code ?? null, console_name: ctx.console?.name ?? null,
+    },
+    options: error ? null : (Array.isArray(options) ? options[0] ?? null : options ?? null),
+    extension_request: await pendingExtension(supabase, ctx.rental.id),
+  });
+}
+
+async function handleTrackerQuote(request, supabase) {
+  const body = await readJsonBody(request);
+  const token = trackerTokenOf(body);
+  const due = typeof body?.requested_due === "string" && !Number.isNaN(Date.parse(body.requested_due))
+    ? new Date(body.requested_due).toISOString() : null;
+  const pkg = extensionPackage(body?.package ?? "auto");
+  if (!token || !due || !pkg) return bad();
+  const ctx = await resolveTrackerLink(supabase, token);
+  if (!ctx) return json({ error: "tracker_not_found" }, 404);
+  const { data, error } = await supabase.rpc("extension_quote", {
+    p_rental_id: ctx.rental.id, p_requested_due: due, p_package: pkg,
+  });
+  if (error) { const f = extensionFailure(error); return json({ error: f.error }, f.status); }
+  return json({ ok: true, quote: Array.isArray(data) ? data[0] ?? null : data ?? null });
+}
+
+async function handleTrackerRequestExtension(request, supabase) {
+  const body = await readJsonBody(request);
+  const token = trackerTokenOf(body);
+  const due = typeof body?.requested_due === "string" && !Number.isNaN(Date.parse(body.requested_due))
+    ? new Date(body.requested_due).toISOString() : null;
+  const pkg = extensionPackage(body?.package ?? "auto");
+  if (!token || !due || !pkg) return bad();
+  if (body.note !== undefined && (typeof body.note !== "string" || body.note.length > 500)) return bad();
+  const ctx = await resolveTrackerLink(supabase, token);
+  if (!ctx) return json({ error: "tracker_not_found" }, 404);
+  const { data, error } = await supabase.rpc("create_extension_request", {
+    p_rental_id: ctx.rental.id, p_requested_due: due, p_package: pkg,
+    p_note: typeof body.note === "string" && body.note.trim() ? body.note.trim() : null,
+    p_requested_by: "guest", p_actor: "guest",
+  });
+  if (error) { const f = extensionFailure(error); return json({ error: f.error }, f.status); }
+  return json({ ok: true, request: data });
 }
 
 async function handleMyPayments(request, supabase) {
@@ -345,7 +483,7 @@ async function handleLinkGuest(request, supabase) {
   return json(res);
 }
 
-// ---- WhatsApp OTP verification (official Cloud API only; no account probes) ----
+// ---- SMS OTP verification (no account probes) ----
 async function handleOtpStart(request, supabase, env) {
   const user = await currentUser(request);
   if (!user) return json({ error: "unauthorized" }, 401);
@@ -377,13 +515,6 @@ async function handleClaimGuestHistory(request, supabase) {
     rawPhone: body.phone, verificationId: body.verification_id, user,
   });
   return res.error ? json({ error: res.error }, res.status) : json(res);
-}
-
-// Meta webhook verification handshake (GET). No customer data is exposed.
-async function handleWhatsappWebhook(request, supabase, env) {
-  const res = whatsappWebhookChallenge(env, new URL(request.url).searchParams);
-  if (!res.ok) return json({ error: "not_found" }, 404);
-  return new Response(res.challenge, { status: 200, headers: { "content-type": "text/plain" } });
 }
 
 async function handleSubmitKyc(request, supabase) {
@@ -880,7 +1011,7 @@ async function handleAdminRentals(request, supabase) {
   });
   if (r.badInput) return bad();
   if (r.failed) return failed();
-  return json({ ok: true, items: await mapRentals(supabase, r.data) });
+  return json({ ok: true, items: await decorateRentals(supabase, await mapRentals(supabase, r.data)) });
 }
 
 // Confirm a booking and reserve its console (no timer yet).
@@ -954,6 +1085,190 @@ async function handleAdminRentalSettleLateFee(request, supabase) {
   } catch {
     return failed();
   }
+}
+
+// ============================ ADMIN: extensions + tracker ============================
+
+async function handleAdminExtensionRequests(request, supabase) {
+  const status = new URL(request.url).searchParams.get("status") || "pending";
+  if (!["pending", "approved", "declined", "expired", "cancelled"].includes(status)) return bad();
+  let query = supabase.from("extension_requests").select("*").eq("status", status);
+  if (status === "pending") query = query.gt("current_due_at", new Date().toISOString());
+  const { data: rows, error } = await query.order("created_at", { ascending: false }).limit(200);
+  if (error || !Array.isArray(rows)) return failed();
+  try {
+    const rentals = await mapById(supabase, "rentals", rows.map((r) => r.rental_id),
+      "id,booking_id,customer_id,status,expected_return_at,actual_return_at,console_id");
+    const bookings = await mapById(supabase, "bookings", [...rentals.values()].map((r) => r.booking_id), "id,ref,package_key,days");
+    const customers = await mapById(supabase, "customers", [...rentals.values()].map((r) => r.customer_id), "id,full_name,phone,auth_user_id");
+    const consoles = await mapById(supabase, "consoles", [...rentals.values()].map((r) => r.console_id), "id,unit_code");
+    const items = rows.map((row) => {
+      const rental = rentals.get(row.rental_id);
+      const customer = rental ? customers.get(rental.customer_id) : null;
+      const booking = rental ? bookings.get(rental.booking_id) : null;
+      return {
+        ...row,
+        customer_name: customer?.full_name ?? "",
+        customer_phone: customer?.phone ?? null,
+        is_guest: customer ? customer.auth_user_id == null : false,
+        booking_ref: booking?.ref ?? null,
+        package_key: booking?.package_key ?? null,
+        unit_code: rental?.console_id ? consoles.get(rental.console_id)?.unit_code ?? null : null,
+        rental_status: rental?.status ?? null,
+        rental_due_at: rental?.expected_return_at ?? null,
+      };
+    });
+    return json({ ok: true, items });
+  } catch {
+    return failed();
+  }
+}
+
+async function handleAdminRentalExtend(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || !UUID_RE.test(String(body.request_id))) return bad();
+  if (typeof body.method !== "string" || !TXN_METHODS.includes(body.method)) return bad();
+  if (body.external_reference !== undefined
+    && (typeof body.external_reference !== "string" || body.external_reference.length > 200)) return bad();
+  if (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 1000)) return bad();
+  try {
+    const { data, error } = await supabase.rpc("extend_rental", {
+      p_request_id: body.request_id,
+      p_method: body.method,
+      p_external_reference: typeof body.external_reference === "string" && body.external_reference.trim()
+        ? body.external_reference.trim() : null,
+      p_notes: typeof body.notes === "string" && body.notes.trim() ? body.notes.trim() : null,
+      p_actor: "admin",
+    });
+    if (error) { const f = extensionFailure(error); return json({ error: f.error }, f.status); }
+    if (!data?.rental) return failed();
+    const [rental] = await mapRentals(supabase, [data.rental]);
+    return json({ ok: true, rental, request: data.request ?? null });
+  } catch {
+    return failed();
+  }
+}
+
+async function handleAdminExtensionDecline(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || !UUID_RE.test(String(body.request_id))) return bad();
+  if (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 500)) return bad();
+  try {
+    const { data, error } = await supabase.rpc("decline_extension_request", {
+      p_request_id: body.request_id,
+      p_reason: typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : null,
+      p_actor: "admin",
+    });
+    if (error) { const f = extensionFailure(error); return json({ error: f.error }, f.status); }
+    return json({ ok: true, request: data });
+  } catch {
+    return failed();
+  }
+}
+
+async function adminGuestRental(supabase, rentalId) {
+  if (!UUID_RE.test(rentalId)) return { error: "invalid_input", status: 400 };
+  const { data: rental, error } = await supabase.from("rentals").select("*").eq("id", rentalId).maybeSingle();
+  if (error) return { error: "database_request_failed", status: 503 };
+  if (!rental) return { error: "rental_not_found", status: 404 };
+  const { data: customer } = await supabase.from("customers").select("id,auth_user_id").eq("id", rental.customer_id).maybeSingle();
+  if (!customer) return { error: "customer_not_found", status: 404 };
+  if (customer.auth_user_id) return { error: "not_guest", status: 409 };
+  return { rental, customer };
+}
+
+async function handleAdminTrackingLink(request, supabase, env) {
+  const rentalId = new URL(request.url).searchParams.get("rental_id");
+  const ctx = await adminGuestRental(supabase, rentalId);
+  if (ctx.error) return json({ error: ctx.error }, ctx.status);
+  try {
+    const res = await ensureTrackerLink(supabase, env, {
+      rentalId: ctx.rental.id, customerId: ctx.customer.id, rental: ctx.rental,
+    });
+    return json({
+      ok: true,
+      url: res.url,
+      expires_at: res.row?.expires_at ?? null,
+      revoked: Boolean(res.row?.revoked_at),
+    });
+  } catch {
+    return json({ error: "tracker_not_configured" }, 503);
+  }
+}
+
+async function handleAdminTrackingRevoke(request, supabase) {
+  const body = await readJsonBody(request);
+  if (!body || !UUID_RE.test(String(body.rental_id))) return bad();
+  const row = await revokeTrackerLink(supabase, body.rental_id);
+  if (!row) return json({ error: "tracker_not_found" }, 404);
+  return json({ ok: true, revoked_at: row.revoked_at });
+}
+
+async function handleAdminTrackingReissue(request, supabase, env) {
+  const body = await readJsonBody(request);
+  if (!body || !UUID_RE.test(String(body.rental_id))) return bad();
+  const ctx = await adminGuestRental(supabase, body.rental_id);
+  if (ctx.error) return json({ error: ctx.error }, ctx.status);
+  try {
+    const res = await reissueTrackerLink(supabase, env, {
+      rentalId: ctx.rental.id, customerId: ctx.customer.id, rental: ctx.rental,
+    });
+    return json({ ok: true, url: res.url, expires_at: res.row?.expires_at ?? null });
+  } catch {
+    return json({ error: "tracker_not_configured" }, 503);
+  }
+}
+
+async function handleAdminNotificationsRetry(request, supabase, env) {
+  const body = await readJsonBody(request);
+  if (!body) return bad();
+  const eventId = body.event_id ?? null;
+  const rentalId = body.rental_id ?? null;
+  if (eventId !== null && (typeof eventId !== "string" || !UUID_RE.test(eventId))) return bad();
+  if (rentalId !== null && (typeof rentalId !== "string" || !UUID_RE.test(rentalId))) return bad();
+  const counts = await retryNotifications(supabase, env, { eventId, rentalId });
+  return json({ ok: true, ...counts });
+}
+
+async function handleDispatchNotifications(request, supabase, env) {
+  const counts = await dispatchNotifications(supabase, env);
+  return json({ ok: true, ...counts });
+}
+
+// NextSMS delivery receipts use the callback verify token configured in its
+// dashboard. Only a genuine DELIVERED result advances an accepted event.
+async function handleNextSmsWebhook(request, supabase, env) {
+  const verifyToken = env("NEXTSMS_WEBHOOK_VERIFY_TOKEN");
+  if (!verifyToken) return json({ error: "not_found" }, 404);
+  const body = await readJsonBody(request);
+  if (!body || typeof body.token !== "string" || !safeEqual(body.token, verifyToken)) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  if (typeof body.messageId !== "string" || !/^\d+$/.test(body.messageId) || typeof body.status !== "string") {
+    return bad();
+  }
+  if (!["DELIVERED", "EXPIRED", "DELETED", "UNDELIVERABLE", "REJECTED", "SKIPPED", "DISCARDED"].includes(body.status)) {
+    return json({ ok: true, ignored: true });
+  }
+  const failure = `provider_${body.status.toLowerCase()}`;
+  const delivered = body.status === "DELIVERED";
+  const updated = await supabase.from("notification_events")
+    .update(delivered
+      ? { status: "delivered", delivered_at: new Date().toISOString(), last_error: null }
+      : { status: "failed", last_error: failure })
+    .eq("provider_message_id", body.messageId).eq("status", "sent").select("id").maybeSingle();
+  if (updated.error) return json({ error: "database_request_failed" }, 503);
+  if (updated.data) return json({ ok: true });
+
+  const existing = await supabase.from("notification_events").select("id,status,last_error")
+    .eq("provider_message_id", body.messageId).maybeSingle();
+  if (existing.error) return json({ error: "database_request_failed" }, 503);
+  if (!existing.data) return json({ error: "notification_not_found" }, 404);
+  if ((delivered && existing.data.status === "delivered")
+    || (!delivered && existing.data.status === "failed" && existing.data.last_error === failure)) {
+    return json({ ok: true, already_processed: true });
+  }
+  return json({ error: "notification_state_conflict" }, 409);
 }
 
 // ============================ ADMIN: entity specs ============================
@@ -1539,7 +1854,6 @@ const CUSTOMER_GET = {
   auth_me: handleAuthMe,
   my_rentals: handleMyRentals,
   my_payments: handleMyPayments,
-  whatsapp_webhook: handleWhatsappWebhook,
 };
 const CUSTOMER_POST = {
   create_booking: handleCreateBooking,
@@ -1553,6 +1867,11 @@ const CUSTOMER_POST = {
   kyc_submit: handleSubmitKyc,
   kyc_upload_url: handleKycUploadUrl,
   kyc_register: handleKycRegister,
+  rental_extension_quote: handleRentalExtensionQuote,
+  request_rental_extension: handleRequestRentalExtension,
+  tracker_status: handleTrackerStatus,
+  tracker_quote: handleTrackerQuote,
+  tracker_request_extension: handleTrackerRequestExtension,
 };
 const ADMIN_GET = {
   admin_bookings: handleAdminBookings,
@@ -1561,6 +1880,8 @@ const ADMIN_GET = {
   admin_credit_events: handleAdminCreditEvents,
   admin_links: handleAdminLinks,
   admin_rentals: handleAdminRentals,
+  admin_extension_requests: handleAdminExtensionRequests,
+  admin_tracking_link: handleAdminTrackingLink,
   admin_consoles: handleAdminConsoles,
   admin_console_detail: handleAdminConsoleDetail,
   admin_console_location: handleAdminConsoleLocation,
@@ -1581,6 +1902,11 @@ const ADMIN_POST = {
   admin_rental_activate: handleAdminRentalActivate,
   admin_rental_return: handleAdminRentalReturn,
   admin_rental_settle_late_fee: handleAdminRentalSettleLateFee,
+  admin_rental_extend: handleAdminRentalExtend,
+  admin_extension_decline: handleAdminExtensionDecline,
+  admin_tracking_revoke: handleAdminTrackingRevoke,
+  admin_tracking_reissue: handleAdminTrackingReissue,
+  admin_notifications_retry: handleAdminNotificationsRetry,
   admin_console_create: handleAdminConsoleCreate,
   admin_console_update: handleAdminConsoleUpdate,
   admin_console_retire: handleAdminConsoleRetire,
@@ -1604,6 +1930,22 @@ async function dispatch({ request, supabase, env }) {
   if (request.method === "OPTIONS") return preflight();
   const action = new URL(request.url).searchParams.get("action");
   try {
+    if (action === "nextsms_webhook") {
+      if (request.method === "POST") return await handleNextSmsWebhook(request, supabase, env);
+      return json({ error: "method_not_allowed" }, 405);
+    }
+    if (action === "dispatch_notifications") {
+      if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+      const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
+      const auth = request.headers.get("authorization") ?? "";
+      const viaService = typeof serviceKey === "string" && serviceKey.length > 0
+        && safeEqual(auth, `Bearer ${serviceKey}`);
+      if (!viaService) {
+        const denied = await requireAdmin(request, env);
+        if (denied) return denied;
+      }
+      return await handleDispatchNotifications(request, supabase, env);
+    }
     if (Object.hasOwn(CUSTOMER_GET, action)) {
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
       return await CUSTOMER_GET[action](request, supabase, env);
@@ -1629,7 +1971,7 @@ async function dispatch({ request, supabase, env }) {
       }
       if (Object.hasOwn(ADMIN_POST, action)) {
         if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-        return await ADMIN_POST[action](request, supabase);
+        return await ADMIN_POST[action](request, supabase, env);
       }
     }
     return json({ error: "not_found" }, 404);

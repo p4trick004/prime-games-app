@@ -73,6 +73,7 @@ const KIND: Record<string, string> = {
   deposit: "Deposit",
   refund: "Refund",
   late_fee: "Late fee",
+  extension: "Rental extension",
   damage_fee: "Damage fee",
   adjustment: "Adjustment",
   other: "Other",

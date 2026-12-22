@@ -16,6 +16,7 @@ portal/dist-vercel/
 .env
 .env.*
 !.env.example
+/supabase/Resend API key.txt
 
 # Qoder Sites platform metadata (local dev/deployment descriptor)
 *.qoder.site

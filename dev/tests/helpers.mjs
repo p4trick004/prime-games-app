@@ -17,14 +17,13 @@ export function setup(overrides = {}) {
   const values = {
     ADMIN_PASSWORD, CORS_ORIGINS: ORIGIN,
     TRACKER_API_URL: TRACKER_STUB_URL, TRACKER_API_KEY: "test-tracker-key",
-    WHATSAPP_ACCESS_TOKEN: "test-whatsapp-token",
-    WHATSAPP_PHONE_NUMBER_ID: "test-phone-number-id",
-    WHATSAPP_GRAPH_VERSION: "v21.0",
-    WHATSAPP_OTP_TEMPLATE_NAME: "primegames_otp",
-    WHATSAPP_OTP_TEMPLATE_LANG: "en_US",
-    WHATSAPP_NOTICE_TEMPLATE_NAME: "primegames_booking_notice",
-    WHATSAPP_NOTICE_TEMPLATE_LANG: "en_US",
-    WHATSAPP_WEBHOOK_VERIFY_TOKEN: "test-webhook-token",
+    NEXTSMS_API_TOKEN: "test-nextsms-token",
+    NEXTSMS_SENDER_ID: "PRIMEGAMES",
+    NEXTSMS_WEBHOOK_VERIFY_TOKEN: "test-nextsms-webhook-token",
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+    TRACKER_LINK_BASE: "https://portal.test/#/t",
+    PORTAL_URL: "https://portal.test/",
+    SUPPORT_WHATSAPP_URL: "https://wa.me/255700000000",
     OTP_HASH_PEPPER: "test-pepper-0123456789",
     ...overrides,
   };
@@ -34,9 +33,9 @@ export function setup(overrides = {}) {
 // Serve the test JWKS through a fetch stub; `state.keys` can be swapped to
 // simulate signing-key rotation, `state.fetches` counts JWKS requests.
 // Also answers the tracker proxy URL so admin_console_location is exercised,
-// and captures WhatsApp Cloud API sends (state.whatsapp) for OTP tests.
+// and captures NextSMS sends (state.nextsms) for OTP and lifecycle tests.
 export function installJwksStub() {
-  const state = { fetches: 0, keys: null, whatsapp: [] };
+  const state = { fetches: 0, keys: null, nextsms: [] };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     if (String(input) === testJwksUrl()) {
@@ -49,11 +48,20 @@ export function installJwksStub() {
         data: { latitude: -6.7924, longitude: 39.2083, last_seen: "2026-11-29T10:00:00Z" },
       });
     }
-    if (String(input).startsWith("https://graph.facebook.com/")) {
+    if (String(input) === "https://messaging-service.co.tz/api/sms/v2/text/single") {
       const body = JSON.parse(init?.body ?? "{}");
-      const code = body?.template?.components?.[0]?.parameters?.[0]?.text ?? null;
-      state.whatsapp.push({ to: body.to, code, template: body?.template?.name ?? null, url: String(input) });
-      return Response.json({ messages: [{ id: `wamid.test.${state.whatsapp.length}` }] });
+      state.nextsms.push({
+        to: body.to, from: body.from, text: body.text, reference: body.reference ?? null,
+        code: /\b\d{6}\b/.exec(body.text)?.[0] ?? null,
+        authorization: init?.headers?.authorization ?? null, url: String(input),
+      });
+      return Response.json({
+        messages: [{
+          to: body.to,
+          status: { groupId: 18, groupName: "PENDING", id: 51, name: "ENROUTE (SENT)" },
+          messageId: `739182736451237${String(state.nextsms.length).padStart(4, "0")}`,
+        }],
+      });
     }
     return realFetch(input, init);
   };

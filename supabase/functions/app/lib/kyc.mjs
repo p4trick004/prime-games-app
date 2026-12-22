@@ -1,4 +1,4 @@
-// KYC operations. The legacy masked-ID + WhatsApp verification flow is preserved
+// KYC operations. The legacy masked-ID profile verification flow is preserved
 // on profiles (the portal writes it directly). This adds the Phase 3 private
 // document subsystem: signed upload/download URLs in the kyc-private bucket,
 // kyc_documents rows (masked numbers only) and the kyc_audit log.
