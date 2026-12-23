@@ -31,7 +31,6 @@ function PlanStep({ pkg, setPkg }: { pkg: PackageKey | null; setPkg: (p: Package
             <h4>{meta.name}</h4>
             <div className="price">{fmtTZS(RATES[key])} <small>{meta.per}</small></div>
             <p style={{ color: "var(--dim)", fontSize: ".85rem", margin: 0 }}>{meta.blurb}</p>
-            <ul>{meta.features.map((f) => <li key={f}>{f}</li>)}</ul>
             <span className="bd-plan-check" aria-hidden="true">{pkg === key ? <Ic name="check" size={13} /> : null}</span>
           </button>
         );
@@ -437,7 +436,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                 <div className="bd-title">
                   <p className="bd-eyebrow">STEP {step + 1} OF {BOOKING_STEPS.length}</p>
                   <h2 id="bd-heading">{headline.title}</h2>
-                  <p className="bd-sub">{headline.sub}</p>
+                  {headline.sub ? <p className="bd-sub">{headline.sub}</p> : null}
                 </div>
 
                 {step === 0 ? (
@@ -446,11 +445,7 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                     {pkg ? (
                       <div className="bd-panel" style={{ marginTop: 14 }}>
                         <h3>Schedule</h3>
-                        {pkg === "weekend" ? (
-                          <p className="bd-note">
-                            The Weekend Package runs Friday → Sunday at a fixed {fmtTZS(RATES.weekend)}. Pick a Friday start date.
-                          </p>
-                        ) : pkg === "night" ? (
+                        {pkg === "weekend" ? null : pkg === "night" ? (
                           <div className="field">
                             <span>Nights</span>
                             <div className="bd-chips">
@@ -462,18 +457,15 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                             </div>
                           </div>
                         ) : (
-                          <>
-                            <div className="field"><span>Days</span>
-                              <div className="bd-chips">
-                                {DAY_CHIPS.map((d) => (
-                                  <button key={d} type="button" className={`btn btn-sm ${days === d ? "btn-primary" : "btn-ghost"}`} onClick={() => setDays(d)}>
-                                    {d} {d === 1 ? "day" : "days"}{d >= 3 ? ` · −${fmtTZS(d >= 4 ? 7000 : 5000)}` : ""}
-                                  </button>
-                                ))}
-                              </div>
+                          <div className="field"><span>Days</span>
+                            <div className="bd-chips">
+                              {DAY_CHIPS.map((d) => (
+                                <button key={d} type="button" className={`btn btn-sm ${days === d ? "btn-primary" : "btn-ghost"}`} onClick={() => setDays(d)}>
+                                  {d} {d === 1 ? "day" : "days"}{d >= 3 ? ` · −${fmtTZS(d >= 4 ? 7000 : 5000)}` : ""}
+                                </button>
+                              ))}
                             </div>
-                            <p className="bd-hint">Maximum 5 days per rental · 3 days −TSh 5,000 · 4+ days −TSh 7,000</p>
-                          </>
+                          </div>
                         )}
                         <div className="field-row">
                           <label className="field">
@@ -504,8 +496,6 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                           <p className="bd-hint" style={{ marginBottom: 0 }}>
                             {fmtDate(startDate)} → {fmtDate(addDays(startDate, 2))} · returns Sunday.
                           </p>
-                        ) : pkg === "night" ? (
-                          <p className="bd-hint" style={{ marginBottom: 0 }}>Every night runs 9:00 PM to 9:00 AM the next morning.</p>
                         ) : null}
                       </div>
                     ) : null}
@@ -513,111 +503,104 @@ export function BookingDialog({ onClose, onBooked }: Props) {
                 ) : null}
 
                 {step === 1 && pkg && price ? (
-                  <div className="bd-two bd-review">
-                    <div className="grid" style={{ gap: 14 }}>
-                      <div className="bd-panel">
-                        <h3>Payment type</h3>
-                        <div className="bd-chips">
-                          <button type="button" className={`btn btn-sm ${paymentMethod === "now" ? "btn-primary" : "btn-ghost"}`} onClick={() => setPaymentMethod("now")}>Pay now · M-Pesa</button>
-                          <button type="button" className={`btn btn-sm ${paymentMethod === "cod" ? "btn-primary" : "btn-ghost"}`} onClick={() => setPaymentMethod("cod")}>Cash on delivery</button>
-                        </div>
-                        <p className="bd-hint" style={{ marginTop: 10, marginBottom: 0 }}>
-                          {paymentMethod === "now"
-                            ? "Pay the total into our M-Pesa merchant till after booking, then tap “I've completed payment”."
-                            : "Pay the rider in cash when your console is handed over."}
-                        </p>
+                  <div className="bd-two">
+                    <div className="bd-panel">
+                      <h3>Payment type</h3>
+                      <div className="bd-chips">
+                        <button type="button" className={`btn btn-sm ${paymentMethod === "now" ? "btn-primary" : "btn-ghost"}`} onClick={() => setPaymentMethod("now")}>Pay now · M-Pesa</button>
+                        <button type="button" className={`btn btn-sm ${paymentMethod === "cod" ? "btn-primary" : "btn-ghost"}`} onClick={() => setPaymentMethod("cod")}>Cash on delivery</button>
                       </div>
-
-                      <div className="bd-panel">
-                        <h3>Delivery location</h3>
-                        {!customLocation ? (
-                          <>
-                            <dl style={{ margin: "0 0 10px" }}>
-                              <div className="kv"><dt>Zone</dt><dd>{ZONES[defaultZoneKey]?.label ?? defaultZoneKey}</dd></div>
-                              <div className="kv"><dt>Address</dt><dd>{defaultAddress}</dd></div>
-                            </dl>
-                            {price.freeDelivery
-                              ? <p className="bd-free">✓ Free delivery applies to the Weekend Package.</p>
-                              : <p className="bd-hint">Your saved address from your profile.</p>}
-                            <button className="btn btn-ghost btn-sm" type="button" onClick={startCustomLocation}>
-                              Deliver somewhere else
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <label className="field">
-                              <span>Zone</span>
-                              <select value={zone} onChange={(e) => setZone(e.target.value)}>
-                                {Object.entries(ZONES).map(([k, z]) => (
-                                  <option key={k} value={k}>{z.label}{z.fee === null ? " — fee agreed with rider" : ` — ${fmtTZS(z.fee)}`}</option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className="field">
-                              <span>Street address / landmark</span>
-                              <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="e.g. Sinza, near Mwenge" />
-                            </label>
-                            {price.freeDelivery
-                              ? <p className="bd-free">✓ Free delivery applies to the Weekend Package.</p>
-                              : <p className="bd-hint">Charged for this rental only — your saved address stays unchanged.</p>}
-                            <button className="btn btn-ghost btn-sm" type="button" onClick={useDefaultLocation}>
-                              Use my default address
-                            </button>
-                          </>
-                        )}
-                      </div>
+                      <p className="bd-hint" style={{ marginTop: 10, marginBottom: 0 }}>
+                        {paymentMethod === "now"
+                          ? "Pay the total by M-Pesa after booking."
+                          : "Pay the rider in cash at handover."}
+                      </p>
                     </div>
 
-                    <div className="bd-panel bd-summary">
-                      <h3>Review your booking</h3>
-                      <dl>
-                        <div className="kv"><dt>Package</dt><dd>{PACKAGE_META[pkg].name}</dd></div>
-                        <div className="kv">
-                          <dt>Schedule</dt>
-                          <dd>
-                            {pkg === "weekend"
-                              ? `${fmtDate(startDate)} → ${fmtDate(addDays(startDate, 2))}`
-                              : `${fmtDate(startDate)}${days > 1 ? ` → ${fmtDate(endDate)}` : ""} · ${fmtTime(pkg === "night" ? NIGHT_START : startTime)}`}
-                          </dd>
-                        </div>
-                        <div className="kv"><dt>Games</dt><dd>5 pre-installed</dd></div>
-                        <div className="kv"><dt>Rental</dt><dd className="mono">{fmtTZS(price.rental + price.discount)}</dd></div>
-                        {price.discount > 0 ? <div className="kv"><dt>Multi-day discount</dt><dd className="mono" style={{ color: "var(--green)" }}>−{fmtTZS(price.discount)}</dd></div> : null}
-                        <div className="kv">
-                          <dt>Delivery ({ZONES[effectiveZone]?.label.split(" /")[0]})</dt>
-                          <dd className="mono">{price.freeDelivery ? <span style={{ color: "var(--green)" }}>FREE</span> : price.delivery === null ? "Agreed with rider" : fmtTZS(price.delivery)}</dd>
-                        </div>
-                        <div className="kv"><dt>Deliver to</dt><dd>{effectiveAddress}</dd></div>
-                        <div className="kv bd-total-row"><dt>Total</dt><dd className="mono gold bd-total">{fmtTZS(price.total)}</dd></div>
-                      </dl>
-                      <ul className="bd-terms">
-                        <li>No deposit — we verify your ID instead.</li>
-                        <li>Maximum 5 days per rental; book again for a longer stay.</li>
-                        <li>Weekends run Friday to Sunday; nights run 9:00 PM to 9:00 AM.</li>
-                        <li>Late returns are charged an extra day at the daily rate.</li>
-                        <li>Damage beyond normal wear is charged at repair/replacement cost.</li>
-                      </ul>
-                      <label className="check-row">
-                        <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-                        <span>
-                          I accept the{" "}
-                          <a
-                            ref={rulesLinkRef}
-                            href="#/rules?from=booking"
-                            className="link-button"
-                            aria-haspopup="dialog"
-                            onClick={(e) => {
-                              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                              e.preventDefault();
-                              setRulesOpen(true);
-                            }}
-                          >
-                            rental rules &amp; principles
-                          </a>{" "}
-                          and confirm my details are correct.
-                        </span>
-                      </label>
+                    <div className="bd-panel">
+                      <h3>Delivery location</h3>
+                      {!customLocation ? (
+                        <>
+                          <dl style={{ margin: "0 0 10px" }}>
+                            <div className="kv"><dt>Zone</dt><dd>{ZONES[defaultZoneKey]?.label ?? defaultZoneKey}</dd></div>
+                            <div className="kv"><dt>Address</dt><dd>{defaultAddress}</dd></div>
+                          </dl>
+                          {price.freeDelivery
+                            ? <p className="bd-free">✓ Free delivery applies to the Weekend Package.</p>
+                            : <p className="bd-hint">Your saved address from your profile.</p>}
+                          <button className="btn btn-ghost btn-sm" type="button" onClick={startCustomLocation}>
+                            Deliver somewhere else
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <label className="field">
+                            <span>Zone</span>
+                            <select value={zone} onChange={(e) => setZone(e.target.value)}>
+                              {Object.entries(ZONES).map(([k, z]) => (
+                                <option key={k} value={k}>{z.label}{z.fee === null ? " — fee agreed with rider" : ` — ${fmtTZS(z.fee)}`}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="field">
+                            <span>Street address / landmark</span>
+                            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="e.g. Sinza, near Mwenge" />
+                          </label>
+                          {price.freeDelivery
+                            ? <p className="bd-free">✓ Free delivery applies to the Weekend Package.</p>
+                            : <p className="bd-hint">Charged for this rental only.</p>}
+                          <button className="btn btn-ghost btn-sm" type="button" onClick={useDefaultLocation}>
+                            Use my default address
+                          </button>
+                        </>
+                      )}
                     </div>
+                  </div>
+                ) : null}
+
+                {step === 2 && pkg && price ? (
+                  <div className="bd-panel bd-summary">
+                    <h3>Review your booking</h3>
+                    <dl>
+                      <div className="kv"><dt>Package</dt><dd>{PACKAGE_META[pkg].name}</dd></div>
+                      <div className="kv">
+                        <dt>Schedule</dt>
+                        <dd>
+                          {pkg === "weekend"
+                            ? `${fmtDate(startDate)} → ${fmtDate(addDays(startDate, 2))}`
+                            : `${fmtDate(startDate)}${days > 1 ? ` → ${fmtDate(endDate)}` : ""} · ${fmtTime(pkg === "night" ? NIGHT_START : startTime)}`}
+                        </dd>
+                      </div>
+                      <div className="kv"><dt>Games</dt><dd>5 pre-installed</dd></div>
+                      <div className="kv"><dt>Rental</dt><dd className="mono">{fmtTZS(price.rental + price.discount)}</dd></div>
+                      {price.discount > 0 ? <div className="kv"><dt>Multi-day discount</dt><dd className="mono" style={{ color: "var(--green)" }}>−{fmtTZS(price.discount)}</dd></div> : null}
+                      <div className="kv">
+                        <dt>Delivery ({ZONES[effectiveZone]?.label.split(" /")[0]})</dt>
+                        <dd className="mono">{price.freeDelivery ? <span style={{ color: "var(--green)" }}>FREE</span> : price.delivery === null ? "Agreed with rider" : fmtTZS(price.delivery)}</dd>
+                      </div>
+                      <div className="kv"><dt>Deliver to</dt><dd>{effectiveAddress}</dd></div>
+                      <div className="kv bd-total-row"><dt>Total</dt><dd className="mono gold bd-total">{fmtTZS(price.total)}</dd></div>
+                    </dl>
+                    <label className="check-row" style={{ marginTop: 14 }}>
+                      <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                      <span>
+                        I accept the{" "}
+                        <a
+                          ref={rulesLinkRef}
+                          href="#/rules?from=booking"
+                          className="link-button"
+                          aria-haspopup="dialog"
+                          onClick={(e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                            e.preventDefault();
+                            setRulesOpen(true);
+                          }}
+                        >
+                          rental rules &amp; principles
+                        </a>{" "}
+                        and confirm my details are correct.
+                      </span>
+                    </label>
                   </div>
                 ) : null}
 

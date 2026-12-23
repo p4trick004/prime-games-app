@@ -7,13 +7,19 @@ export const BOOKING_STEPS = [
     key: "plan",
     label: "Plan & schedule",
     title: "Choose your plan",
-    sub: "Every rental includes a PS5 console, two DualSense controllers and five pre-installed games. Then pick when you want it.",
+    sub: "Every rental includes a PS5, two controllers and five games.",
+  },
+  {
+    key: "payment",
+    label: "Payment & delivery",
+    title: "Payment & delivery",
+    sub: "",
   },
   {
     key: "confirm",
-    label: "Payment & confirm",
-    title: "Payment & confirm",
-    sub: "We deliver to your saved address and use the details on your profile. Choose how to pay, then we'll reserve your console.",
+    label: "Confirm",
+    title: "Confirm booking",
+    sub: "",
   },
 ] as const;
 

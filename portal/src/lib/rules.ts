@@ -21,7 +21,7 @@ export const RENTAL_RULES: { title: string; body: string }[] = [
   },
   {
     title: "Payment",
-    body: "Choose Pay now or Cash on delivery when you book. Pay now goes to the M-Pesa merchant till 36980543 (PATRICK DAUDI ABICHI) — pay the exact total, then tap Payment complete. There is no deposit — we verify your ID instead and return it with the console.",
+    body: "Choose Pay now or Cash on delivery when you book. Pay now goes to the M-Pesa merchant till 36980543 (PATRICK DAUDI ABICHI) — pay the exact total, then tap Payment complete.",
   },
   {
     title: "ID and emergency contact",

@@ -37,9 +37,9 @@ const gate = (over = {}) => ({
   ...over,
 });
 
-test("the wizard is two stages: plan & schedule, then payment & confirm", () => {
-  assert.deepEqual(BOOKING_STEPS.map((s) => s.key), ["plan", "confirm"]);
-  assert.equal(BOOKING_STEPS.length, 2);
+test("the wizard is three stages: plan & schedule, payment & delivery, then confirm", () => {
+  assert.deepEqual(BOOKING_STEPS.map((s) => s.key), ["plan", "payment", "confirm"]);
+  assert.equal(BOOKING_STEPS.length, 3);
 });
 
 test("step 0 needs a package, a valid future date and time", () => {
@@ -73,7 +73,7 @@ test("step 1 only asks for an address when the location is not the default", () 
   assert.equal(canAdvance(1, gate({ customLocation: true, address: "" })), false);
   assert.equal(canAdvance(1, gate({ customLocation: true, address: "  ab " })), false);
   assert.equal(canAdvance(1, gate({ customLocation: true, address: "abc" })), true);
-  assert.equal(canAdvance(2, gate()), false, "there is no third step");
+  assert.equal(canAdvance(2, gate()), false, "confirm is the last step");
   assert.equal(canAdvance(-1, gate()), false);
 });
 
